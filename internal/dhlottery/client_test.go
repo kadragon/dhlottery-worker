@@ -61,9 +61,12 @@ func TestClientCheckWinning(t *testing.T) {
 		Status: 200,
 		Body:   ledgerFixture(t),
 	}))
-	results := c.CheckWinning(parseTime(t, "2025-12-15T10:00:00+09:00"))
-	if len(results) != 3 {
-		t.Errorf("CheckWinning = %+v", results)
+	monday := parseTime(t, "2026-05-11T10:00:00+09:00")
+	for week, round := range []int{1223, 1224, 316} {
+		results := c.CheckWinning(monday.AddDate(0, 0, 7*week))
+		if len(results) != 1 || results[0].RoundNumber != round {
+			t.Errorf("week %d: want only round %d, got %+v", week, round, results)
+		}
 	}
 }
 
