@@ -67,14 +67,17 @@ func TestClientCheckWinning(t *testing.T) {
 	}
 }
 
-func TestClientAggregateLedger(t *testing.T) {
-	c := facadeClient(testutil.Sequence(testutil.StubResponse{
-		Status: 200,
-		Body:   ledgerFixture(t),
-	}))
-	s, ok := c.AggregateLedger("20260401", parseTime(t, "2026-06-08T10:00:00+09:00"))
+func TestClientAggregateLedgerFullScan(t *testing.T) {
+	c := facadeClient(testutil.Sequence(
+		testutil.StubResponse{Status: 200, Body: ledgerFixture(t)},
+		testutil.StubResponse{Status: 200, Body: `{"data":{"total":0,"list":[]}}`},
+	))
+	s, next, ok := c.AggregateLedgerIncremental("20260401", parseTime(t, "2026-06-08T10:00:00+09:00"), nil)
 	if !ok || s.CumulativePurchase != 14000 || s.CumulativeWinning != 2001005000 {
-		t.Errorf("AggregateLedger = %+v, ok=%v", s, ok)
+		t.Errorf("full scan = %+v, ok=%v", s, ok)
+	}
+	if next == nil || next.Through != "2026-05-04" || next.Purchase != 14000 || next.Winning != 2001005000 {
+		t.Errorf("settled checkpoint = %+v", next)
 	}
 }
 

@@ -185,9 +185,21 @@ func TestCheckWinningRedirect(t *testing.T) {
 	}
 }
 
-// aggNow is a fixed "now"; aggRecentStart sits inside one ledgerWindowDays
-// window of it, so single-window tests make exactly one request.
-const aggRecentStart = "20260401"
+func TestResolveLedgerStartDate(t *testing.T) {
+	for _, tc := range []struct{ value, want string }{
+		{"", "20200101"},
+		{"20210303", "20210303"},
+		{"invalid", "invalid"},
+	} {
+		t.Setenv("LEDGER_START_DATE", tc.value)
+		if got := LedgerStartDate(); got != tc.want {
+			t.Errorf("LedgerStartDate with %q = %q, want %q", tc.value, got, tc.want)
+		}
+	}
+}
+
+// Keep single-request tests entirely after the settled cutoff.
+const aggRecentStart = "20260601"
 
 func aggNow(t *testing.T) time.Time { return parseTime(t, "2026-06-08T10:00:00+09:00") }
 
@@ -203,7 +215,7 @@ func noLedgerSleep(t *testing.T) *[]time.Duration {
 
 func TestAggregateLedgerFixture(t *testing.T) {
 	client, stub := checkClient(testutil.StubResponse{Status: 200, Body: ledgerFixture(t)})
-	s, ok := aggregateLedger(client, aggRecentStart, aggNow(t))
+	s, _, ok := aggregateLedgerIncremental(client, aggRecentStart, aggNow(t), nil)
 	if !ok {
 		t.Fatal("expected ok=true on a successful fetch")
 	}
@@ -237,7 +249,7 @@ func TestAggregateLedgerPaging(t *testing.T) {
 	)}
 	client := httpclient.NewWithDoer(stub)
 
-	s, ok := aggregateLedger(client, aggRecentStart, aggNow(t))
+	s, _, ok := aggregateLedgerIncremental(client, aggRecentStart, aggNow(t), nil)
 	if !ok {
 		t.Fatal("expected ok=true")
 	}
@@ -266,7 +278,7 @@ func TestAggregateLedgerChunksContiguous(t *testing.T) {
 	client := httpclient.NewWithDoer(stub)
 
 	const start = "20251201" // > ledgerWindowDays before now → multiple windows
-	s, ok := aggregateLedger(client, start, aggNow(t))
+	purchase, _, ok := sumRange(client, start, "20260608")
 	if !ok {
 		t.Fatal("expected ok=true")
 	}
@@ -275,8 +287,8 @@ func TestAggregateLedgerChunksContiguous(t *testing.T) {
 	if n < 2 {
 		t.Fatalf("expected ≥2 windows for a >90d span, got %d", n)
 	}
-	if s.CumulativePurchase != n*1000 {
-		t.Errorf("CumulativePurchase = %d, want %d (one row per window)", s.CumulativePurchase, n*1000)
+	if purchase != n*1000 {
+		t.Errorf("CumulativePurchase = %d, want %d (one row per window)", purchase, n*1000)
 	}
 
 	windows := make([][2]string, n)
@@ -304,7 +316,7 @@ func TestAggregateLedgerChunksContiguous(t *testing.T) {
 
 func TestAggregateLedgerEmpty(t *testing.T) {
 	client, stub := checkClient(testutil.StubResponse{Status: 200, Body: `{"data":{"total":0,"list":[]}}`})
-	s, ok := aggregateLedger(client, aggRecentStart, aggNow(t))
+	s, _, ok := aggregateLedgerIncremental(client, aggRecentStart, aggNow(t), nil)
 	if !ok {
 		t.Fatal("expected ok=true on an empty-but-successful fetch")
 	}
@@ -316,21 +328,10 @@ func TestAggregateLedgerEmpty(t *testing.T) {
 	}
 }
 
-func TestAggregateLedgerStartAfterNow(t *testing.T) {
-	client, stub := checkClient(testutil.StubResponse{Status: 200, Body: ledgerFixture(t)})
-	s, ok := aggregateLedger(client, "20991231", aggNow(t))
-	if !ok || s != (LedgerSummary{}) {
-		t.Errorf("expected (zero, true) when start > now, got (%+v, %v)", s, ok)
-	}
-	if len(stub.Requests) != 0 {
-		t.Errorf("expected no requests when start > now, got %d", len(stub.Requests))
-	}
-}
-
 func TestAggregateLedgerFetchFailure(t *testing.T) {
 	noLedgerSleep(t)
 	client, _ := checkClient(testutil.StubResponse{Status: 500, Body: "error"})
-	if s, ok := aggregateLedger(client, aggRecentStart, aggNow(t)); ok || s != (LedgerSummary{}) {
+	if s, _, ok := aggregateLedgerIncremental(client, aggRecentStart, aggNow(t), nil); ok || s != (LedgerSummary{}) {
 		t.Errorf("expected (zero, false) on fetch failure, got (%+v, %v)", s, ok)
 	}
 }
@@ -341,7 +342,7 @@ func TestAggregateLedgerRedirect(t *testing.T) {
 		Status: 302,
 		Header: http.Header{"Location": {"https://www.dhlottery.co.kr/errorPage"}},
 	})
-	if s, ok := aggregateLedger(client, aggRecentStart, aggNow(t)); ok || s != (LedgerSummary{}) {
+	if s, _, ok := aggregateLedgerIncremental(client, aggRecentStart, aggNow(t), nil); ok || s != (LedgerSummary{}) {
 		t.Errorf("expected (zero, false) on redirect, got (%+v, %v)", s, ok)
 	}
 }
@@ -349,7 +350,7 @@ func TestAggregateLedgerRedirect(t *testing.T) {
 func TestAggregateLedgerParseFailure(t *testing.T) {
 	noLedgerSleep(t)
 	client, _ := checkClient(testutil.StubResponse{Status: 200, Body: "<html>not json</html>"})
-	if s, ok := aggregateLedger(client, aggRecentStart, aggNow(t)); ok || s != (LedgerSummary{}) {
+	if s, _, ok := aggregateLedgerIncremental(client, aggRecentStart, aggNow(t), nil); ok || s != (LedgerSummary{}) {
 		t.Errorf("expected (zero, false) on parse failure, got (%+v, %v)", s, ok)
 	}
 }
@@ -366,7 +367,7 @@ func TestAggregateLedgerMidPageFailure(t *testing.T) {
 	)}
 	client := httpclient.NewWithDoer(stub)
 
-	s, ok := aggregateLedger(client, aggRecentStart, aggNow(t))
+	s, _, ok := aggregateLedgerIncremental(client, aggRecentStart, aggNow(t), nil)
 	if ok || s != (LedgerSummary{}) {
 		t.Errorf("expected (zero, false) when a later page fails, got (%+v, %v)", s, ok)
 	}
@@ -387,7 +388,7 @@ func TestAggregateLedgerMidWindowFailure(t *testing.T) {
 	)}
 	client := httpclient.NewWithDoer(stub)
 
-	s, ok := aggregateLedger(client, "20251201", aggNow(t)) // >90d span → ≥2 windows
+	s, _, ok := aggregateLedgerIncremental(client, "20251201", aggNow(t), nil) // >90d span → ≥2 windows
 	if ok || s != (LedgerSummary{}) {
 		t.Errorf("expected (zero, false) when a later window fails, got (%+v, %v)", s, ok)
 	}
@@ -401,7 +402,7 @@ func TestAggregateLedgerMidWindowFailure(t *testing.T) {
 // API's silent cap) is the bug this PR fixes.
 func TestAggregateLedgerWindowSizeBoundary(t *testing.T) {
 	body := `{"data":{"total":1,"list":[{"ltGdsCd":"LO40","prchsQty":1,"ltWnAmt":0}]}}`
-	now := aggNow(t) // 2026-06-08
+
 	end := "2026-06-08"
 	cstr := func(ymd string) string { return strings.ReplaceAll(ymd, "-", "") }
 
@@ -415,25 +416,12 @@ func TestAggregateLedgerWindowSizeBoundary(t *testing.T) {
 	} {
 		stub := &testutil.StubDoer{Handler: testutil.Sequence(testutil.StubResponse{Status: 200, Body: body})}
 		client := httpclient.NewWithDoer(stub)
-		if _, ok := aggregateLedger(client, tc.start, now); !ok {
+		if _, _, ok := sumRange(client, tc.start, cstr(end)); !ok {
 			t.Fatalf("%s: ok=false", tc.name)
 		}
 		if len(stub.Requests) != tc.wantReqs {
 			t.Errorf("%s (start=%s): requests = %d, want %d", tc.name, tc.start, len(stub.Requests), tc.wantReqs)
 		}
-	}
-}
-
-// A malformed start date must report failure, not a zero summary tagged as real.
-func TestAggregateLedgerInvalidStart(t *testing.T) {
-	client, stub := checkClient(testutil.StubResponse{Status: 200, Body: ledgerFixture(t)})
-	for _, bad := range []string{"foo", "2026-6-1", "", "20261332"} {
-		if s, ok := aggregateLedger(client, bad, aggNow(t)); ok || s != (LedgerSummary{}) {
-			t.Errorf("start %q: expected (zero, false), got (%+v, %v)", bad, s, ok)
-		}
-	}
-	if len(stub.Requests) != 0 {
-		t.Errorf("expected no requests for invalid start, got %d", len(stub.Requests))
 	}
 }
 
@@ -444,7 +432,7 @@ func TestAggregateLedgerBackstopExhausted(t *testing.T) {
 	stub := &testutil.StubDoer{Handler: testutil.Sequence(testutil.StubResponse{Status: 200, Body: body})}
 	client := httpclient.NewWithDoer(stub)
 
-	if s, ok := aggregateLedger(client, "19000101", aggNow(t)); ok || s != (LedgerSummary{}) {
+	if s, _, ok := aggregateLedgerIncremental(client, "19000101", aggNow(t), nil); ok || s != (LedgerSummary{}) {
 		t.Errorf("expected (zero, false) on backstop exhaustion, got (%+v, %v)", s, ok)
 	}
 }
@@ -460,7 +448,7 @@ func TestAggregateLedgerTransientFailureRetried(t *testing.T) {
 	)}
 	client := httpclient.NewWithDoer(stub)
 
-	s, ok := aggregateLedger(client, aggRecentStart, aggNow(t))
+	s, _, ok := aggregateLedgerIncremental(client, aggRecentStart, aggNow(t), nil)
 	if !ok {
 		t.Fatal("expected ok=true after a successful retry")
 	}
@@ -483,7 +471,7 @@ func TestAggregateLedgerTransientFailureRetried(t *testing.T) {
 func TestAggregateLedgerRetryExhausted(t *testing.T) {
 	noLedgerSleep(t)
 	client, stub := checkClient(testutil.StubResponse{Status: 500, Body: "error"})
-	if s, ok := aggregateLedger(client, aggRecentStart, aggNow(t)); ok || s != (LedgerSummary{}) {
+	if s, _, ok := aggregateLedgerIncremental(client, aggRecentStart, aggNow(t), nil); ok || s != (LedgerSummary{}) {
 		t.Errorf("expected (zero, false) after retry exhausted, got (%+v, %v)", s, ok)
 	}
 	if len(stub.Requests) != 2 {
@@ -527,7 +515,7 @@ func TestAggregateLedgerRetryAttemptLoggedAsWarn(t *testing.T) {
 		testutil.StubResponse{Status: 503, Body: "busy"},
 		testutil.StubResponse{Status: 200, Body: body},
 	)}
-	if _, ok := aggregateLedger(httpclient.NewWithDoer(stub), aggRecentStart, aggNow(t)); !ok {
+	if _, _, ok := aggregateLedgerIncremental(httpclient.NewWithDoer(stub), aggRecentStart, aggNow(t), nil); !ok {
 		t.Fatal("expected ok=true after a successful retry")
 	}
 	events := logEvents(t, logs)
@@ -547,7 +535,7 @@ func TestAggregateLedgerRetryFailureLogLevels(t *testing.T) {
 	noLedgerSleep(t)
 	logs := captureLogs(t)
 	client, _ := checkClient(testutil.StubResponse{Status: 503, Body: "busy"})
-	if _, ok := aggregateLedger(client, aggRecentStart, aggNow(t)); ok {
+	if _, _, ok := aggregateLedgerIncremental(client, aggRecentStart, aggNow(t), nil); ok {
 		t.Fatal("expected ok=false after retry exhausted")
 	}
 	events := logEvents(t, logs)
@@ -568,7 +556,7 @@ func TestAggregateLedgerTransportErrorRetried(t *testing.T) {
 		}
 		return testutil.StubResponse{Status: 200, Body: `{"data":{"total":0,"list":[]}}`}, nil
 	}}
-	if _, ok := aggregateLedger(httpclient.NewWithDoer(stub), aggRecentStart, aggNow(t)); !ok {
+	if _, _, ok := aggregateLedgerIncremental(httpclient.NewWithDoer(stub), aggRecentStart, aggNow(t), nil); !ok {
 		t.Fatal("expected ok=true after retrying a transport error")
 	}
 	if len(stub.Requests) != 2 {
@@ -589,7 +577,7 @@ func TestAggregateLedgerPermanentFailureNotRetried(t *testing.T) {
 			slept := noLedgerSleep(t)
 			logs := captureLogs(t)
 			client, stub := checkClient(resp)
-			if s, ok := aggregateLedger(client, aggRecentStart, aggNow(t)); ok || s != (LedgerSummary{}) {
+			if s, _, ok := aggregateLedgerIncremental(client, aggRecentStart, aggNow(t), nil); ok || s != (LedgerSummary{}) {
 				t.Errorf("expected (zero, false), got (%+v, %v)", s, ok)
 			}
 			if len(stub.Requests) != 1 || len(*slept) != 0 {
@@ -627,7 +615,7 @@ func TestAggregateLedgerTotalAnomalyFails(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			logs := captureLogs(t)
 			stub := &testutil.StubDoer{Handler: handler}
-			if s, ok := aggregateLedger(httpclient.NewWithDoer(stub), aggRecentStart, aggNow(t)); ok || s != (LedgerSummary{}) {
+			if s, _, ok := aggregateLedgerIncremental(httpclient.NewWithDoer(stub), aggRecentStart, aggNow(t), nil); ok || s != (LedgerSummary{}) {
 				t.Errorf("expected (zero, false), got (%+v, %v)", s, ok)
 			}
 			if logEvents(t, logs)["ledger_total_anomaly"] != "error" {
@@ -671,7 +659,7 @@ func TestAggregateLedgerTotalAnomalyWarns(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			logs := captureLogs(t)
 			stub := &testutil.StubDoer{Handler: handler}
-			s, ok := aggregateLedger(httpclient.NewWithDoer(stub), aggRecentStart, aggNow(t))
+			s, _, ok := aggregateLedgerIncremental(httpclient.NewWithDoer(stub), aggRecentStart, aggNow(t), nil)
 			if !ok || s.CumulativePurchase != 5000 {
 				t.Errorf("got (%+v, %v), want purchase 5000 and ok=true", s, ok)
 			}
@@ -686,7 +674,7 @@ func TestAggregateLedgerTotalAnomalyWarns(t *testing.T) {
 func TestAggregateLedgerConsistentTotalNoAnomaly(t *testing.T) {
 	logs := captureLogs(t)
 	client, _ := checkClient(testutil.StubResponse{Status: 200, Body: ledgerFixture(t)})
-	if _, ok := aggregateLedger(client, aggRecentStart, aggNow(t)); !ok {
+	if _, _, ok := aggregateLedgerIncremental(client, aggRecentStart, aggNow(t), nil); !ok {
 		t.Fatal("expected ok=true")
 	}
 	if _, found := logEvents(t, logs)["ledger_total_anomaly"]; found {
@@ -699,7 +687,7 @@ func TestAggregateLedgerConsistentTotalNoAnomaly(t *testing.T) {
 func TestAggregateLedgerPageBackstopTruncated(t *testing.T) {
 	body := `{"data":{"total":1000000,"list":[{"ltGdsCd":"LO40","prchsQty":1,"ltWnAmt":0}]}}`
 	client, stub := checkClient(testutil.StubResponse{Status: 200, Body: body})
-	if s, ok := aggregateLedger(client, aggRecentStart, aggNow(t)); ok || s != (LedgerSummary{}) {
+	if s, _, ok := aggregateLedgerIncremental(client, aggRecentStart, aggNow(t), nil); ok || s != (LedgerSummary{}) {
 		t.Errorf("expected (zero, false) on page-backstop truncation, got (%+v, %v)", s, ok)
 	}
 	if len(stub.Requests) != ledgerMaxPages {

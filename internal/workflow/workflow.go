@@ -128,7 +128,7 @@ const forcedRescanLastDay = "07"
 // it does not shrink the stored totals; a save failure is logged by
 // saveCheckpoint and never affects the settlement (Golden Rule #2).
 func aggregateLedger(client Client, now time.Time) (dhlottery.LedgerSummary, bool) {
-	start := resolveLedgerStartDate()
+	start := dhlottery.LedgerStartDate()
 	prev := loadCheckpoint()
 	var summary dhlottery.LedgerSummary
 	var next *checkpoint.Checkpoint
@@ -165,15 +165,6 @@ func shrinks(prev, next *checkpoint.Checkpoint) bool {
 		"nextThrough": next.Through, "nextPurchase": next.Purchase, "nextWinning": next.Winning,
 	})
 	return true
-}
-
-// resolveLedgerStartDate returns LEDGER_START_DATE (YYYYMMDD) when set, else
-// the lifetime default. Env access stays behind internal/env (Golden Rule #1).
-func resolveLedgerStartDate() string {
-	if v, err := env.Get("LEDGER_START_DATE"); err == nil {
-		return v
-	}
-	return constants.DefaultLedgerStartDate
 }
 
 // sumWins totals the prize amounts of the given wins (this week's winnings).

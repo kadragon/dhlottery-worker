@@ -172,13 +172,16 @@ func TestAggregateLedgerIncrementalStartAfterNow(t *testing.T) {
 	}
 }
 
+// A malformed start date must report failure, not a zero summary tagged as real.
 func TestAggregateLedgerIncrementalInvalidStart(t *testing.T) {
-	client, stub := checkClient(incRow("null"))
-	if _, next, ok := aggregateLedgerIncremental(client, "foo", aggNow(t), nil); ok || next != nil {
-		t.Errorf("ok=%v next=%+v, want failure", ok, next)
+	client, stub := checkClient(testutil.StubResponse{Status: 200, Body: ledgerFixture(t)})
+	for _, bad := range []string{"foo", "2026-6-1", "", "20261332"} {
+		if s, next, ok := aggregateLedgerIncremental(client, bad, aggNow(t), nil); ok || next != nil || s != (LedgerSummary{}) {
+			t.Errorf("start %q: expected (zero, nil, false), got (%+v, %+v, %v)", bad, s, next, ok)
+		}
 	}
 	if len(stub.Requests) != 0 {
-		t.Errorf("expected no requests, got %d", len(stub.Requests))
+		t.Errorf("expected no requests for invalid start, got %d", len(stub.Requests))
 	}
 }
 
