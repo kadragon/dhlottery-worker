@@ -397,26 +397,21 @@ func TestAggregateLedgerMidWindowFailure(t *testing.T) {
 	}
 }
 
-// Pins ledgerWindowDays: a span of exactly that many days fits one window; one
-// more day forces a second. A regression here (e.g. window size widened past the
-// API's silent cap) is the bug this PR fixes.
+// Pin the 90-day window independently of the production constant.
 func TestAggregateLedgerWindowSizeBoundary(t *testing.T) {
 	body := `{"data":{"total":1,"list":[{"ltGdsCd":"LO40","prchsQty":1,"ltWnAmt":0}]}}`
-
-	end := "2026-06-08"
-	cstr := func(ymd string) string { return strings.ReplaceAll(ymd, "-", "") }
 
 	for _, tc := range []struct {
 		name     string
 		start    string
 		wantReqs int
 	}{
-		{"exactly one window", cstr(datekst.AddDaysToYmd(end, -(ledgerWindowDays - 1))), 1},
-		{"just over one window", cstr(datekst.AddDaysToYmd(end, -ledgerWindowDays)), 2},
+		{"90 days inclusive", "20260311", 1},
+		{"91 days inclusive", "20260310", 2},
 	} {
 		stub := &testutil.StubDoer{Handler: testutil.Sequence(testutil.StubResponse{Status: 200, Body: body})}
 		client := httpclient.NewWithDoer(stub)
-		if _, _, ok := sumRange(client, tc.start, cstr(end)); !ok {
+		if _, _, ok := sumRange(client, tc.start, "20260608"); !ok {
 			t.Fatalf("%s: ok=false", tc.name)
 		}
 		if len(stub.Requests) != tc.wantReqs {
