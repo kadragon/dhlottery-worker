@@ -2,6 +2,7 @@ package dhlottery
 
 import (
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -93,14 +94,43 @@ func compactYmd(date string) string { return strings.ReplaceAll(date, "-", "") }
 // dashYmd converts YYYYMMDD (or YYYY-MM-DD) to YYYY-MM-DD.
 func dashYmd(date string) string { return datekst.AddDaysToYmd(date, 0) }
 
-// checkWinning fetches the previous week's ledger and returns its wins (lotto
+// checkWinning returns wins drawn in the previous KST week (lotto
 // and pension). Non-fatal by design: network/parse errors and 3xx redirects
 // return an empty slice. Notification is handled by the caller via the weekly
 // settlement summary, so this function does not push payloads.
 func checkWinning(client *httpclient.Client, now time.Time) []WinningResult {
 	r := datekst.CalculatePreviousWeekRange(now)
 
-	resp, err := requestLedgerPage(client, compactYmd(r.StartDate), compactYmd(r.EndDate), 1, 50)
+	// The API filters orders, so include earlier reservations that drew last week.
+	start := compactYmd(datekst.AddDaysToYmd(r.StartDate, -ledgerSettleLagDays))
+	end := compactYmd(r.EndDate)
+	var wins []WinningResult
+	fetched := 0
+	for page := 1; page <= ledgerMaxPages; page++ {
+		data := weeklyLedgerPage(client, start, end, page)
+		if data == nil {
+			return nil
+		}
+		rows := data.Data.List
+		if len(rows) == 0 && fetched < data.Data.Total {
+			logTotalAnomaly(true, "empty_page_before_total", start, end, page, 0, fetched, data.Data.Total)
+			return nil
+		}
+		fetched += len(rows)
+		rows = slices.DeleteFunc(rows, func(row ledgerRow) bool {
+			return row.EpsdRflDt < r.StartDate || row.EpsdRflDt > r.EndDate
+		})
+		wins = append(wins, extractWins(rows)...)
+		if fetched >= data.Data.Total {
+			return wins
+		}
+	}
+	logger.Error("Winning check incomplete (non-fatal)", logger.Fields{logger.FieldEvent: "winning_check_failed"})
+	return nil
+}
+
+func weeklyLedgerPage(client *httpclient.Client, start, end string, page int) *ledgerResponse {
+	resp, err := requestLedgerPage(client, start, end, page, 50)
 	if err != nil {
 		logger.Error("Winning check failed (non-fatal)", logger.Fields{
 			logger.FieldEvent: "winning_check_failed", logger.FieldError: err.Error(),
@@ -131,7 +161,7 @@ func checkWinning(client *httpclient.Client, now time.Time) []WinningResult {
 		return nil
 	}
 
-	return extractWins(data.Data.List)
+	return &data
 }
 
 // ledgerWindowDays is the per-query date span. The ledger API silently returns

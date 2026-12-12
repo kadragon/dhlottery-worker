@@ -121,10 +121,10 @@ func TestCheckWinningURLParams(t *testing.T) {
 		t.Fatalf("expected 1 request, got %d", len(stub.Requests))
 	}
 	u := stub.Requests[0].URL
-	// Previous week of Mon 2025-12-15 KST is 2025-12-08 .. 2025-12-14.
+	// Previous week of Mon 2025-12-15 KST starts Dec 8. Include 35 days of earlier orders.
 	for _, want := range []string{
 		"selectMyLotteryledger.do",
-		"srchStrDt=20251208",
+		"srchStrDt=20251103",
 		"srchEndDt=20251214",
 		"pageNum=1",
 		"recordCountPerPage=50",
@@ -138,9 +138,46 @@ func TestCheckWinningURLParams(t *testing.T) {
 
 func TestCheckWinningReturnsWins(t *testing.T) {
 	client, _ := checkClient(testutil.StubResponse{Status: 200, Body: ledgerFixture(t)})
-	results := checkWinning(client, parseTime(t, "2025-12-15T10:00:00+09:00"))
-	if len(results) != 3 {
-		t.Fatalf("expected 3 wins, got %d", len(results))
+	results := checkWinning(client, parseTime(t, "2026-05-18T10:00:00+09:00"))
+	if len(results) != 1 || results[0].RoundNumber != 1224 {
+		t.Fatalf("expected only the May 16 lotto win, got %+v", results)
+	}
+}
+
+func TestCheckWinningPensionDrawWeek(t *testing.T) {
+	stub := &testutil.StubDoer{Handler: func(call int, req testutil.RecordedRequest) (testutil.StubResponse, error) {
+		u, err := url.Parse(req.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q := u.Query()
+		if q.Get("srchStrDt") > "20260514" || q.Get("srchEndDt") < "20260514" {
+			return testutil.JSON(`{"data":{"total":0,"list":[]}}`), nil
+		}
+		amount := "1000000"
+		if call == 0 {
+			amount = "null"
+		}
+		return testutil.JSON(`{"data":{"total":1,"list":[{"ltGdsCd":"LP72","ltEpsd":316,"epsdRflDt":"2026-05-21","ltWnAmt":` + amount + `}]}}`), nil
+	}}
+	client := httpclient.NewWithDoer(stub)
+	monday := parseTime(t, "2026-05-18T10:00:00+09:00")
+	for i, want := range []int{0, 1, 0} {
+		got := checkWinning(client, monday.AddDate(0, 0, 7*i))
+		if len(got) != want || (want == 1 && (got[0].RoundNumber != 316 || got[0].PrizeAmount != 1000000)) {
+			t.Errorf("week %d: expected %d pension wins, got %+v", i, want, got)
+		}
+	}
+}
+
+func TestCheckWinningPages(t *testing.T) {
+	stub := &testutil.StubDoer{Handler: testutil.Sequence(
+		testutil.JSON(`{"data":{"total":2,"list":[{"epsdRflDt":"2026-05-18","ltWnAmt":5000}]}}`),
+		testutil.JSON(`{"data":{"total":2,"list":[{"epsdRflDt":"2026-05-24","ltWnAmt":1000}]}}`),
+	)}
+	got := checkWinning(httpclient.NewWithDoer(stub), parseTime(t, "2026-05-25T10:00:00+09:00"))
+	if len(got) != 2 || len(stub.Requests) != 2 || !strings.Contains(stub.Requests[1].URL, "pageNum=2") {
+		t.Fatalf("expected both boundary draws across two pages, got %+v", got)
 	}
 }
 
