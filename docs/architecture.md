@@ -48,7 +48,7 @@ cmd/worker/main.go              ← GitHub Actions entry point (run() int)
 | `internal/dhlottery/buy.go` | Lotto purchase | `purchaseLottery()` |
 | `internal/dhlottery/pension_reserve.go` | Pension 720+ | `reservePensionNextWeek()` |
 | `internal/dhlottery/pension_crypto.go` | Encryption | `EncryptElQ`/`DecryptElQ` |
-| `internal/dhlottery/check.go` | Winning check, ledger aggregation | `checkWinning()`, `aggregateLedger()`, `aggregateLedgerIncremental()` |
+| `internal/dhlottery/check.go` | Winning check, ledger aggregation | `checkWinning()`, `LedgerStartDate()`, `aggregateLedgerIncremental()` |
 | `internal/checkpoint` | Ledger checkpoint + undelivered notification in secret gist | `Checkpoint`, `Load`, `Save`, `SaveUndelivered` |
 | `internal/httpclient` | HTTP client | `New`, `NewWithDoer`, `Client`, `Response` |
 | `internal/notify/telegram.go` | Telegram API | `SendCombinedNotification`, `FormatCombined` |

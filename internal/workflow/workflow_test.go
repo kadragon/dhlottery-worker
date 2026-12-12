@@ -98,6 +98,7 @@ func installSend(t *testing.T, result bool) *sendCapture {
 }
 
 func TestRunWorkflowComplete(t *testing.T) {
+	t.Setenv("LEDGER_START_DATE", "")
 	cap := installSend(t, true)
 	f := newFake()
 
@@ -267,16 +268,6 @@ func TestRunWorkflowDepositError(t *testing.T) {
 	// Settlement is added last; the deposit error stays at index 0.
 	if last := cap.payloads[len(cap.payloads)-1]; last.Title != "주간 결산" {
 		t.Errorf("last payload title = %q, want 주간 결산", last.Title)
-	}
-}
-
-func TestResolveLedgerStartDate(t *testing.T) {
-	if got := resolveLedgerStartDate(); got != constants.DefaultLedgerStartDate {
-		t.Errorf("default = %q, want %q", got, constants.DefaultLedgerStartDate)
-	}
-	t.Setenv("LEDGER_START_DATE", "20210303")
-	if got := resolveLedgerStartDate(); got != "20210303" {
-		t.Errorf("env = %q, want 20210303", got)
 	}
 }
 

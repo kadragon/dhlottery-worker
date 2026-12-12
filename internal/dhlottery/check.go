@@ -9,6 +9,7 @@ import (
 	"github.com/kadragon/dhlottery-worker/internal/checkpoint"
 	"github.com/kadragon/dhlottery-worker/internal/constants"
 	"github.com/kadragon/dhlottery-worker/internal/datekst"
+	"github.com/kadragon/dhlottery-worker/internal/env"
 	"github.com/kadragon/dhlottery-worker/internal/httpclient"
 	"github.com/kadragon/dhlottery-worker/internal/logger"
 )
@@ -156,30 +157,17 @@ var ledgerSleep = time.Sleep
 // later win is never lost to an incremental query that no longer covers it.
 const ledgerSettleLagDays = 35
 
-// aggregateLedger recomputes lifetime totals from the full ledger over
-// [startDate, now]. Cumulative purchase = Σ(prchsQty × CostPerGame); cumulative
-// winning = Σ(ltWnAmt where > 0). Non-fatal by design: on any
-// fetch/parse/redirect/non-200 error it returns ok=false (all-or-nothing) so
-// the caller can report the lookup failure instead of presenting a partial or
-// zero summary as if it were complete.
-func aggregateLedger(client *httpclient.Client, startDate string, now time.Time) (LedgerSummary, bool) {
-	start, ok := validLedgerStart(startDate)
-	if !ok {
-		return LedgerSummary{}, false
+// LedgerStartDate selects the same lifetime range for the worker and realtest.
+// Validation stays in validLedgerStart so malformed overrides fail the scan.
+func LedgerStartDate() string {
+	if v, err := env.Get("LEDGER_START_DATE"); err == nil {
+		return v
 	}
-	end := compactYmd(datekst.FormatKstYmd(now))
-	if start > end {
-		return LedgerSummary{}, true // start in the future: genuinely nothing to sum
-	}
-	purchase, winning, ok := sumRange(client, start, end)
-	if !ok {
-		return LedgerSummary{}, false
-	}
-	return LedgerSummary{CumulativePurchase: purchase, CumulativeWinning: winning}, true
+	return constants.DefaultLedgerStartDate
 }
 
-// aggregateLedgerIncremental computes the same lifetime totals as
-// aggregateLedger, but resumes from prev when it is a valid checkpoint for
+// aggregateLedgerIncremental sums lifetime purchases and winnings over
+// [startDate, now]. It resumes from prev when it is a valid checkpoint for
 // startDate, querying only (prev.Through, now]. An absent or invalid prev
 // falls back to a full scan from startDate. It returns the checkpoint to
 // persist — totals over [startDate, today-ledgerSettleLagDays] — or nil when

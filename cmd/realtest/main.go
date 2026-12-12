@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/kadragon/dhlottery-worker/internal/checkpoint"
-	"github.com/kadragon/dhlottery-worker/internal/constants"
 	"github.com/kadragon/dhlottery-worker/internal/dhlottery"
 	"github.com/kadragon/dhlottery-worker/internal/env"
 	"github.com/kadragon/dhlottery-worker/internal/format"
@@ -82,10 +81,7 @@ func defaultRunChecks() int {
 	}
 
 	fmt.Println("\n== 4) AggregateLedgerIncremental (production path, no checkpoint → full scan; lifetime cumulative — verify vs real account) ==")
-	startDate := constants.DefaultLedgerStartDate
-	if v, err := env.Get("LEDGER_START_DATE"); err == nil {
-		startDate = v
-	}
+	startDate := dhlottery.LedgerStartDate()
 	now := nowFn()
 	s, next, ok := c.AggregateLedgerIncremental(startDate, now, nil)
 	if !ok {

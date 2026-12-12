@@ -50,14 +50,7 @@ func (c *Client) CheckWinning(now time.Time) []WinningResult {
 	return checkWinning(c.http, now)
 }
 
-// AggregateLedger recomputes lifetime cumulative purchase and winning totals
-// from the full ledger over [startDate, now]. ok is false when the ledger
-// lookup failed (network/parse/redirect/non-200).
-func (c *Client) AggregateLedger(startDate string, now time.Time) (LedgerSummary, bool) {
-	return aggregateLedger(c.http, startDate, now)
-}
-
-// AggregateLedgerIncremental returns the same totals as AggregateLedger,
+// AggregateLedgerIncremental computes lifetime purchase and winning totals,
 // resuming from prev (a stored checkpoint, may be nil) and returning the
 // checkpoint to persist (nil when nothing settled yet or ok is false).
 func (c *Client) AggregateLedgerIncremental(startDate string, now time.Time, prev *checkpoint.Checkpoint) (LedgerSummary, *checkpoint.Checkpoint, bool) {
