@@ -19,6 +19,28 @@ import (
 // (LP72) in one feed.
 const winningLedgerURL = "https://www.dhlottery.co.kr/mypage/selectMyLotteryledger.do"
 
+func requestLedgerPage(client *httpclient.Client, strDt, endDt string, page, perPage int) (*httpclient.Response, error) {
+	q := url.Values{}
+	q.Set("srchStrDt", strDt)
+	q.Set("srchEndDt", endDt)
+	q.Set("sort", "")
+	q.Set("ltGdsCd", "")
+	q.Set("winResult", "")
+	q.Set("lramSmam", "")
+	q.Set("pageNum", strconv.Itoa(page))
+	q.Set("recordCountPerPage", strconv.Itoa(perPage))
+	return client.Fetch(winningLedgerURL+"?"+q.Encode(), httpclient.RequestOptions{
+		Headers: map[string]string{
+			constants.HeaderUserAgent:      constants.UserAgent,
+			"Accept":                       "application/json, text/javascript, */*; q=0.01",
+			constants.HeaderContentType:    "application/json;charset=UTF-8",
+			constants.HeaderXRequestedWith: constants.HeaderXRequestedWithValue,
+			"ajax":                         "true",
+			constants.HeaderReferer:        "https://www.dhlottery.co.kr/mypage/mylotteryledger",
+		},
+	})
+}
+
 // ledgerResponse is the /mypage/selectMyLotteryledger.do payload.
 type ledgerResponse struct {
 	Data struct {
@@ -77,34 +99,7 @@ func dashYmd(date string) string { return datekst.AddDaysToYmd(date, 0) }
 func checkWinning(client *httpclient.Client, now time.Time) []WinningResult {
 	r := datekst.CalculatePreviousWeekRange(now)
 
-	u, err := url.Parse(winningLedgerURL)
-	if err != nil {
-		logger.Error("Winning check failed (non-fatal)", logger.Fields{
-			logger.FieldEvent: "winning_check_failed", logger.FieldError: err.Error(),
-		})
-		return nil
-	}
-	q := u.Query()
-	q.Set("srchStrDt", compactYmd(r.StartDate))
-	q.Set("srchEndDt", compactYmd(r.EndDate))
-	q.Set("sort", "")
-	q.Set("ltGdsCd", "")
-	q.Set("winResult", "")
-	q.Set("lramSmam", "")
-	q.Set("pageNum", "1")
-	q.Set("recordCountPerPage", "50")
-	u.RawQuery = q.Encode()
-
-	resp, err := client.Fetch(u.String(), httpclient.RequestOptions{
-		Headers: map[string]string{
-			constants.HeaderUserAgent:      constants.UserAgent,
-			"Accept":                       "application/json, text/javascript, */*; q=0.01",
-			constants.HeaderContentType:    "application/json;charset=UTF-8",
-			constants.HeaderXRequestedWith: constants.HeaderXRequestedWithValue,
-			"ajax":                         "true",
-			constants.HeaderReferer:        "https://www.dhlottery.co.kr/mypage/mylotteryledger",
-		},
-	})
+	resp, err := requestLedgerPage(client, compactYmd(r.StartDate), compactYmd(r.EndDate), 1, 50)
 	if err != nil {
 		logger.Error("Winning check failed (non-fatal)", logger.Fields{
 			logger.FieldEvent: "winning_check_failed", logger.FieldError: err.Error(),
@@ -439,31 +434,7 @@ func fetchLedgerPage(client *httpclient.Client, strDt, endDt string, page, perPa
 		return data, false, transient
 	}
 
-	u, err := url.Parse(winningLedgerURL)
-	if err != nil {
-		return fail(false, "ledger_aggregate_failed", logger.Fields{logger.FieldError: err.Error()})
-	}
-	q := u.Query()
-	q.Set("srchStrDt", strDt)
-	q.Set("srchEndDt", endDt)
-	q.Set("sort", "")
-	q.Set("ltGdsCd", "")
-	q.Set("winResult", "")
-	q.Set("lramSmam", "")
-	q.Set("pageNum", strconv.Itoa(page))
-	q.Set("recordCountPerPage", strconv.Itoa(perPage))
-	u.RawQuery = q.Encode()
-
-	resp, err := client.Fetch(u.String(), httpclient.RequestOptions{
-		Headers: map[string]string{
-			constants.HeaderUserAgent:      constants.UserAgent,
-			"Accept":                       "application/json, text/javascript, */*; q=0.01",
-			constants.HeaderContentType:    "application/json;charset=UTF-8",
-			constants.HeaderXRequestedWith: constants.HeaderXRequestedWithValue,
-			"ajax":                         "true",
-			constants.HeaderReferer:        "https://www.dhlottery.co.kr/mypage/mylotteryledger",
-		},
-	})
+	resp, err := requestLedgerPage(client, strDt, endDt, page, perPage)
 	if err != nil {
 		return fail(true, "ledger_aggregate_failed", logger.Fields{logger.FieldError: err.Error()})
 	}

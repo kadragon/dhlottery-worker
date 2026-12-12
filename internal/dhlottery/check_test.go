@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kadragon/dhlottery-worker/internal/constants"
 	"github.com/kadragon/dhlottery-worker/internal/datekst"
 	"github.com/kadragon/dhlottery-worker/internal/httpclient"
 	"github.com/kadragon/dhlottery-worker/internal/logger"
@@ -83,6 +84,35 @@ func TestExtractWinsEmpty(t *testing.T) {
 
 func intPtr(n int) *int { return &n }
 
+func assertLedgerRequest(t *testing.T, req testutil.RecordedRequest) {
+	t.Helper()
+	u, err := url.Parse(req.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.Method != http.MethodGet || u.Scheme != "https" || u.Host != "www.dhlottery.co.kr" || u.Path != "/mypage/selectMyLotteryledger.do" {
+		t.Errorf("unexpected ledger request: %s %s", req.Method, req.URL)
+	}
+	q := u.Query()
+	for _, key := range []string{"sort", "ltGdsCd", "winResult", "lramSmam"} {
+		if values := q[key]; len(values) != 1 || values[0] != "" {
+			t.Errorf("expected one empty %s filter in %s", key, req.URL)
+		}
+	}
+	for key, want := range map[string]string{
+		"User-Agent":       constants.UserAgent,
+		"Accept":           "application/json, text/javascript, */*; q=0.01",
+		"Content-Type":     "application/json;charset=UTF-8",
+		"X-Requested-With": "XMLHttpRequest",
+		"ajax":             "true",
+		"Referer":          "https://www.dhlottery.co.kr/mypage/mylotteryledger",
+	} {
+		if got := req.Header.Get(key); got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+}
+
 func TestCheckWinningURLParams(t *testing.T) {
 	client, stub := checkClient(testutil.StubResponse{Status: 200, Body: ledgerFixture(t)})
 	checkWinning(client, parseTime(t, "2025-12-15T10:00:00+09:00"))
@@ -103,9 +133,7 @@ func TestCheckWinningURLParams(t *testing.T) {
 			t.Errorf("URL missing %q: %s", want, u)
 		}
 	}
-	if stub.Requests[0].Method != http.MethodGet {
-		t.Errorf("method = %s, want GET", stub.Requests[0].Method)
-	}
+	assertLedgerRequest(t, stub.Requests[0])
 }
 
 func TestCheckWinningReturnsWins(t *testing.T) {
@@ -191,6 +219,7 @@ func TestAggregateLedgerFixture(t *testing.T) {
 	if len(stub.Requests) != 1 {
 		t.Fatalf("expected 1 request (single window, one page), got %d", len(stub.Requests))
 	}
+	assertLedgerRequest(t, stub.Requests[0])
 	u := stub.Requests[0].URL
 	for _, want := range []string{"srchStrDt=" + aggRecentStart, "srchEndDt=20260608", "pageNum=1", "recordCountPerPage=100"} {
 		if !strings.Contains(u, want) {
