@@ -140,15 +140,19 @@ func TestRunWorkflowSettlementAmounts(t *testing.T) {
 	last := cap.payloads[len(cap.payloads)-1]
 	want := map[string]string{
 		"이번 주 구매": "10,000원",
-		"이번 주 당첨": "5,000원",
+		"지난주 당첨":  "5,000원",
 		"누적 구매":   "1,250,000원",
 		"누적 당첨":   "2,003,005,000원",
 		"결산":      "+2,001,755,000원",
 	}
+	message := notify.FormatCombined([]notify.Payload{last})
 	for _, kv := range last.Details {
 		if w, ok := want[kv.Key]; ok {
 			if kv.Value != w {
 				t.Errorf("%s = %q, want %q", kv.Key, kv.Value, w)
+			}
+			if line := kv.Key + ": " + w; !strings.Contains(message, line) {
+				t.Errorf("missing %q in settlement: %s", line, message)
 			}
 			delete(want, kv.Key)
 		}

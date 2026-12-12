@@ -201,7 +201,7 @@ func buildSettlementPayload(weeklyPurchase, weeklyWinning int, s dhlottery.Ledge
 		Title: "주간 결산",
 		Details: []notify.KV{
 			{Key: "이번 주 구매", Value: format.Currency(weeklyPurchase)},
-			{Key: "이번 주 당첨", Value: format.Currency(weeklyWinning)},
+			{Key: "지난주 당첨", Value: format.Currency(weeklyWinning)},
 			{Key: "누적 구매", Value: cumPurchase},
 			{Key: "누적 당첨", Value: cumWinning},
 			{Key: "결산", Value: net},
