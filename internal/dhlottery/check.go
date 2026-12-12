@@ -19,8 +19,6 @@ import (
 // (LP72) in one feed.
 const winningLedgerURL = "https://www.dhlottery.co.kr/mypage/selectMyLotteryledger.do"
 
-// requestLedgerPage issues one GET. Callers decide how to handle redirects,
-// retry failures and interpret the response.
 func requestLedgerPage(client *httpclient.Client, strDt, endDt string, page, perPage int) (*httpclient.Response, error) {
 	q := url.Values{}
 	q.Set("srchStrDt", strDt)
