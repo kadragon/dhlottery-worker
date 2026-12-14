@@ -5,7 +5,7 @@
 Each completed feature is evaluated against these criteria. Threshold: all must be "pass" or "acceptable".
 
 ### Correctness
-- [ ] All acceptance criteria from backlog met
+- [ ] All acceptance criteria from the covered GitHub issues labeled `task-queue` met
 - [ ] All existing tests still pass (`go test ./...`)
 - [ ] New behavior has corresponding tests
 - [ ] No regression below the 85% statement coverage gate

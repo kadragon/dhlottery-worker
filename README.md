@@ -157,7 +157,7 @@ GitHub Actions로 자동 실행됩니다.
 
 ### 기능 추가 절차
 
-1. `backlog.md`에 항목을 추가하고 완료 조건(Sprint Contract) 정리
+1. `task-queue` 라벨이 붙은 GitHub 이슈에 항목을 추가하고 완료 조건(Sprint Contract) 정리
 2. 테스트 작성 후 구현 (RED → GREEN → REFACTOR)
 3. 변경 사항을 `AGENTS.md` 규칙에 맞게 정리
 
