@@ -13,7 +13,7 @@ DHLottery-worker: GitHub Actions scheduled job (every Monday 01:00 UTC) that log
 | `docs/eval-criteria.md` | When evaluating completed features |
 | `docs/runbook.md` | For build, test, deploy commands and troubleshooting |
 | `docs/quality.md` | Per-package coverage/lint snapshot — before coverage-affecting changes |
-| `backlog.md` | Deferred work queue. `tasks.md` exists only during an active sprint (Sprint Contract) and is deleted at close |
+| GitHub issues labeled `task-queue` | Deferred work queue; `tasks.md` exists only during an active sprint (Sprint Contract) and is deleted at close |
 
 ## Test Runner
 
