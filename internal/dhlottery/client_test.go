@@ -51,8 +51,8 @@ func TestClientCheckDeposit(t *testing.T) {
 
 func TestClientBuy(t *testing.T) {
 	c := facadeClient(buyHandler(readyOK, execBuySuccess, nil, nil))
-	if out := c.Buy(buyNow(t)); !out.Success {
-		t.Errorf("Buy = %+v", out)
+	if spent := c.Buy(buyNow(t)); spent != 5000 {
+		t.Errorf("Buy = %d, want 5000", spent)
 	}
 }
 
@@ -114,8 +114,7 @@ func TestClientReservePension(t *testing.T) {
 	c := &Client{http: httpclient.NewWithDoer(stub), collector: &notify.Collector{}}
 	c.http.SetCookie("JSESSIONID", pensionSession)
 
-	out := c.ReservePensionNextWeek()
-	if out.Status != "success" || out.TargetRound != 304 {
-		t.Errorf("ReservePensionNextWeek = %+v", out)
+	if spent := c.ReservePensionNextWeek(); spent != 5000 {
+		t.Errorf("ReservePensionNextWeek = %d, want 5000", spent)
 	}
 }

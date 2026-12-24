@@ -21,8 +21,8 @@ import (
 type Client interface {
 	Login() error
 	CheckDeposit(requiredAmount int) (bool, error)
-	ReservePensionNextWeek() dhlottery.PensionReserveOutcome
-	Buy(now time.Time) dhlottery.PurchaseOutcome
+	ReservePensionNextWeek() int
+	Buy(now time.Time) int
 	CheckWinning(now time.Time) ([]dhlottery.WinningResult, bool)
 	AggregateLedgerIncremental(startDate string, now time.Time, prev *checkpoint.Checkpoint) (dhlottery.LedgerSummary, *checkpoint.Checkpoint, bool)
 	Collector() *notify.Collector
@@ -66,19 +66,10 @@ func RunWorkflow(now time.Time, client Client) bool {
 			canPurchase = false
 		}
 
-		// Count only amounts actually spent this run: a failed purchase and a
-		// skipped (duplicate) pension reserve still carry a non-zero
-		// TotalAmount, and the skipped reserve also reports Success.
 		var weeklyPurchase int
 		if canPurchase {
-			pension := client.ReservePensionNextWeek()
-			purchase := client.Buy(now)
-			if pension.Success && !pension.Skipped {
-				weeklyPurchase += pension.TotalAmount
-			}
-			if purchase.Success {
-				weeklyPurchase += purchase.TotalAmount
-			}
+			weeklyPurchase = client.ReservePensionNextWeek()
+			weeklyPurchase += client.Buy(now)
 		}
 
 		wins, winsOK := client.CheckWinning(now)

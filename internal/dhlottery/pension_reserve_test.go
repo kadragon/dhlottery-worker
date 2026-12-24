@@ -84,6 +84,28 @@ func pensionClient(t *testing.T, s pensionScenario) (*httpclient.Client, map[str
 	return client, decrypted, stub
 }
 
+// assertNotReserved checks that nothing was spent and that the reason was
+// notified once, carrying these details.
+func assertNotReserved(t *testing.T, spent int, col *notify.Collector, typ notify.Type, title string, details map[string]string) {
+	t.Helper()
+	if spent != 0 {
+		t.Errorf("spent = %d, want 0", spent)
+	}
+	payloads := col.Payloads()
+	if len(payloads) != 1 {
+		t.Fatalf("expected 1 payload, got %+v", payloads)
+	}
+	p := payloads[0]
+	if p.Type != typ || p.Title != title {
+		t.Errorf("payload = %+v, want %s %q", p, typ, title)
+	}
+	for key, want := range details {
+		if got := detailValue(p, key); got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+}
+
 func TestPensionReserveSuccess(t *testing.T) {
 	client, decrypted, _ := pensionClient(t, pensionScenario{
 		deposit: `{"resultCode":"100","resultMsg":"조회 성공","deposit":"10000"}`,
@@ -91,10 +113,8 @@ func TestPensionReserveSuccess(t *testing.T) {
 		add:     `{"resultCode":"100","resultMsg":"예약 성공","reserveOrderNo":"A-1","reserveOrderDate":"2026-02-18 17:00:00"}`,
 	})
 	col := &notify.Collector{}
-	out := reservePensionNextWeek(client, col)
-
-	if out.Status != "success" || !out.Success || out.TargetRound != 304 || out.TotalAmount != 5000 {
-		t.Fatalf("outcome = %+v", out)
+	if spent := reservePensionNextWeek(client, col); spent != 5000 {
+		t.Fatalf("spent = %d, want 5000; payloads = %+v", spent, col.Payloads())
 	}
 
 	// Real-crypto round trip: the server-side decrypt of our request must show
@@ -109,7 +129,7 @@ func TestPensionReserveSuccess(t *testing.T) {
 	}
 
 	p := col.Payloads()[0]
-	if p.Type != notify.Success || p.Title != "연금복권 예약 완료" || detailValue(p, "예약번호") != "A-1" {
+	if p.Type != notify.Success || p.Title != "연금복권 예약 완료" || detailValue(p, "예약번호") != "A-1" || detailValue(p, "대상회차") != "304회" {
 		t.Errorf("payload = %+v", p)
 	}
 }
@@ -120,48 +140,50 @@ func TestPensionReserveDuplicate(t *testing.T) {
 		dup:     `{"resultCode":"100","doubleRound":[{"doubleRound":"304","doubleCnt":"5"}]}`,
 	})
 	col := &notify.Collector{}
-	out := reservePensionNextWeek(client, col)
-
-	if out.Status != "skipped" || !out.Success || !out.Skipped || out.TargetRound != 304 {
-		t.Fatalf("outcome = %+v", out)
-	}
+	spent := reservePensionNextWeek(client, col)
+	assertNotReserved(t, spent, col, notify.Warning, "연금복권 예약 건너뜀", map[string]string{"중복회차": "304회 5매"})
 	if _, called := findRequest(stub, "addMyReserve"); called {
 		t.Error("addMyReserve should not be called when duplicate exists")
-	}
-	if p := col.Payloads()[0]; p.Type != notify.Warning || p.Title != "연금복권 예약 건너뜀" {
-		t.Errorf("payload = %+v", p)
 	}
 }
 
 func TestPensionReserveInsufficientDeposit(t *testing.T) {
-	client, _, _ := pensionClient(t, pensionScenario{
+	client, _, stub := pensionClient(t, pensionScenario{
 		deposit: `{"resultCode":"100","deposit":"3000"}`,
 	})
 	col := &notify.Collector{}
-	out := reservePensionNextWeek(client, col)
-
-	if out.Status != "failure" || out.Code != "PENSION_INSUFFICIENT_DEPOSIT" || out.TargetRound != 304 {
-		t.Fatalf("outcome = %+v", out)
-	}
-	if p := col.Payloads()[0]; p.Type != notify.Warning || p.Title != "연금복권 예약 건너뜀" {
-		t.Errorf("payload = %+v", p)
+	spent := reservePensionNextWeek(client, col)
+	assertNotReserved(t, spent, col, notify.Warning, "연금복권 예약 건너뜀",
+		map[string]string{"대상회차": "304회", "보유예치금": "3,000원"})
+	if _, called := findRequest(stub, "checkMyReserve"); called {
+		t.Error("the reserve flow should stop at the deposit check")
 	}
 }
 
 func TestPensionReserveDuplicateAuthError(t *testing.T) {
-	client, _, _ := pensionClient(t, pensionScenario{
+	client, _, stub := pensionClient(t, pensionScenario{
 		deposit: `{"resultCode":"100","deposit":"10000"}`,
 		dup:     `{"resultCode":"E001","resultMsg":"로그인후 이용하시기 바랍니다.","doubleRound":[]}`,
 	})
 	col := &notify.Collector{}
-	out := reservePensionNextWeek(client, col)
+	spent := reservePensionNextWeek(client, col)
+	assertNotReserved(t, spent, col, notify.Error, "연금복권 예약 실패",
+		map[string]string{"오류코드": "E001", "대상회차": "304회"})
+	if _, called := findRequest(stub, "addMyReserve"); called {
+		t.Error("addMyReserve should not be called when the duplicate check fails")
+	}
+}
 
-	if out.Status != "failure" || out.Code != "E001" || out.TargetRound != 304 {
-		t.Fatalf("outcome = %+v", out)
-	}
-	if p := col.Payloads()[0]; p.Type != notify.Error || p.Title != "연금복권 예약 실패" {
-		t.Errorf("payload = %+v", p)
-	}
+func TestPensionReserveRefused(t *testing.T) {
+	client, _, _ := pensionClient(t, pensionScenario{
+		deposit: `{"resultCode":"100","deposit":"10000"}`,
+		dup:     `{"resultCode":"100","doubleRound":[]}`,
+		add:     `{"resultCode":"E002","resultMsg":"예약 불가"}`,
+	})
+	col := &notify.Collector{}
+	spent := reservePensionNextWeek(client, col)
+	assertNotReserved(t, spent, col, notify.Error, "연금복권 예약 실패",
+		map[string]string{"오류코드": "E002", "대상회차": "304회"})
 }
 
 func TestPensionReserveBootstrapError(t *testing.T) {
@@ -169,14 +191,9 @@ func TestPensionReserveBootstrapError(t *testing.T) {
 		firstErr: dherr.New("EL session failed", "PENSION_BOOTSTRAP_FAILED"),
 	})
 	col := &notify.Collector{}
-	out := reservePensionNextWeek(client, col)
-
-	if out.Status != "failure" || out.Code != "PENSION_BOOTSTRAP_FAILED" {
-		t.Fatalf("outcome = %+v", out)
-	}
-	if p := col.Payloads()[0]; p.Type != notify.Error || detailValue(p, "오류코드") != "PENSION_BOOTSTRAP_FAILED" {
-		t.Errorf("payload = %+v", p)
-	}
+	spent := reservePensionNextWeek(client, col)
+	assertNotReserved(t, spent, col, notify.Error, "연금복권 예약 실패",
+		map[string]string{"오류코드": "PENSION_BOOTSTRAP_FAILED", "대상회차": ""})
 }
 
 func TestPensionReserveGenericError(t *testing.T) {
@@ -184,14 +201,9 @@ func TestPensionReserveGenericError(t *testing.T) {
 		firstErr: errors.New("fetch failed"),
 	})
 	col := &notify.Collector{}
-	out := reservePensionNextWeek(client, col)
-
-	if out.Status != "failure" || out.Code != "PENSION_UNEXPECTED_ERROR" {
-		t.Fatalf("outcome = %+v", out)
-	}
-	if p := col.Payloads()[0]; p.Type != notify.Error || detailValue(p, "오류코드") != "PENSION_UNEXPECTED_ERROR" {
-		t.Errorf("payload = %+v", p)
-	}
+	spent := reservePensionNextWeek(client, col)
+	assertNotReserved(t, spent, col, notify.Error, "연금복권 예약 실패",
+		map[string]string{"오류코드": "PENSION_UNEXPECTED_ERROR"})
 }
 
 func TestPensionReserveMissingSession(t *testing.T) {
@@ -207,8 +219,7 @@ func TestPensionReserveMissingSession(t *testing.T) {
 	}}
 	client := httpclient.NewWithDoer(stub)
 	col := &notify.Collector{}
-	out := reservePensionNextWeek(client, col)
-	if out.Status != "failure" || out.Code != "PENSION_AUTH_MISSING" {
-		t.Errorf("outcome = %+v", out)
-	}
+	spent := reservePensionNextWeek(client, col)
+	assertNotReserved(t, spent, col, notify.Error, "연금복권 예약 실패",
+		map[string]string{"오류코드": "PENSION_AUTH_MISSING", "대상회차": "304회"})
 }

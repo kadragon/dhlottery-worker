@@ -20,8 +20,8 @@ type fakeClient struct {
 	collector    *notify.Collector
 	depositArg   int
 	buyNow       time.Time
-	buyOutcome   dhlottery.PurchaseOutcome
-	reserveOut   dhlottery.PensionReserveOutcome
+	buySpent     int
+	reserveSpent int
 	wins         []dhlottery.WinningResult
 	winsFailed   bool
 	summary      dhlottery.LedgerSummary
@@ -57,14 +57,14 @@ func (f *fakeClient) CheckDeposit(required int) (bool, error) {
 	f.depositArg = required
 	return f.depositOK, f.depositErr
 }
-func (f *fakeClient) ReservePensionNextWeek() dhlottery.PensionReserveOutcome {
+func (f *fakeClient) ReservePensionNextWeek() int {
 	f.reserve++
-	return f.reserveOut
+	return f.reserveSpent
 }
-func (f *fakeClient) Buy(now time.Time) dhlottery.PurchaseOutcome {
+func (f *fakeClient) Buy(now time.Time) int {
 	f.buy++
 	f.buyNow = now
-	return f.buyOutcome
+	return f.buySpent
 }
 func (f *fakeClient) CheckWinning(time.Time) ([]dhlottery.WinningResult, bool) {
 	f.checkWinning++
@@ -137,8 +137,7 @@ func TestRunWorkflowComplete(t *testing.T) {
 func TestRunWorkflowSettlementAmounts(t *testing.T) {
 	cap := installSend(t, true)
 	f := newFake()
-	f.buyOutcome = dhlottery.PurchaseOutcome{Success: true, TotalAmount: 5000}
-	f.reserveOut = dhlottery.PensionReserveOutcome{Success: true, TotalAmount: 5000}
+	f.buySpent, f.reserveSpent = 5000, 5000
 	f.wins = []dhlottery.WinningResult{{PrizeAmount: 3000}, {PrizeAmount: 2000}}
 	f.summary = dhlottery.LedgerSummary{CumulativePurchase: 1250000, CumulativeWinning: 2003005000}
 
@@ -178,20 +177,18 @@ func settlementDetail(p notify.Payload, key string) string {
 	return ""
 }
 
-// A skipped (duplicate) pension reserve reports Success with TotalAmount=5000
-// (see checkForDuplicates), but no money was spent this run, so it must not be
-// counted in 이번 주 구매.
-func TestRunWorkflowSkippedPensionNotCounted(t *testing.T) {
+// A pension reserve that spent nothing (failed or already reserved) adds
+// nothing to 이번 주 구매.
+func TestRunWorkflowUnspentPensionNotCounted(t *testing.T) {
 	cap := installSend(t, true)
 	f := newFake()
-	f.reserveOut = dhlottery.PensionReserveOutcome{Status: "skipped", Success: true, Skipped: true, TotalAmount: 5000}
-	f.buyOutcome = dhlottery.PurchaseOutcome{Success: true, TotalAmount: 5000}
+	f.buySpent = 5000
 
 	RunWorkflow(time.Now(), f)
 
 	last := cap.payloads[len(cap.payloads)-1]
 	if got := settlementDetail(last, "이번 주 구매"); got != "5,000원" {
-		t.Errorf("이번 주 구매 = %q, want 5,000원 (skipped reserve excluded)", got)
+		t.Errorf("이번 주 구매 = %q, want 5,000원", got)
 	}
 }
 

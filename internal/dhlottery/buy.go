@@ -104,67 +104,55 @@ func formatDateWithSlashes(date string) string {
 	return strings.ReplaceAll(date, "-", "/")
 }
 
-// purchaseLottery buys 5 auto-pick games for the first draw on or after now. It
-// never returns an error; failures are reported via the returned outcome and a
-// notification.
-func purchaseLottery(client *httpclient.Client, now time.Time, collector *notify.Collector) PurchaseOutcome {
+// purchaseLottery buys 5 auto-pick games for the first draw on or after now and
+// returns the KRW spent: 0 when nothing was bought. It never returns an error;
+// success and failure are reported via a notification.
+func purchaseLottery(client *httpclient.Client, now time.Time, collector *notify.Collector) int {
 	info, err := getAccountInfo(client)
 	if err != nil {
-		return purchaseFailure(err.Error(), collector)
+		return purchaseFailure(err, collector)
 	}
 	roundNumber := info.CurrentRound
 
 	ready, err := preparePurchase(client)
 	if err != nil {
-		return purchaseFailure(err.Error(), collector)
+		return purchaseFailure(err, collector)
 	}
 
 	result, err := executePurchase(client, ready, roundNumber, now)
 	if err != nil {
-		return purchaseFailure(err.Error(), collector)
+		return purchaseFailure(err, collector)
 	}
 
-	if result.Result.ResultCode == constants.PurchaseSuccessCode {
+	if result.Result.ResultCode != constants.PurchaseSuccessCode {
 		collector.Add(notify.Payload{
-			Type:    notify.Success,
-			Title:   "로또 구매 완료",
-			Message: fmt.Sprintf("%d회 로또 구매를 완료했습니다.", roundNumber),
-			Details: []notify.KV{
-				{Key: "회차", Value: fmt.Sprintf("%d회", roundNumber)},
-				{Key: "결제금액", Value: format.KoreanNumber(constants.TotalPurchaseCost) + "원"},
-				{Key: "잔액", Value: format.Currency(info.Balance - constants.TotalPurchaseCost)},
-			},
+			Type:    notify.Error,
+			Title:   titleBuyFail,
+			Message: result.Result.ResultMsg,
+			Details: []notify.KV{{Key: detailErrCode, Value: result.Result.ResultCode}},
 		})
-
-		return PurchaseOutcome{
-			Success:      true,
-			RoundNumber:  roundNumber,
-			GameCount:    constants.GamesPerPurchase,
-			TotalAmount:  constants.TotalPurchaseCost,
-			PurchaseDate: now.UTC().Format(time.RFC3339),
-			Message:      result.Result.ResultMsg,
-		}
+		return 0
 	}
 
 	collector.Add(notify.Payload{
-		Type:    notify.Error,
-		Title:   titleBuyFail,
-		Message: result.Result.ResultMsg,
-		Details: []notify.KV{{Key: detailErrCode, Value: result.Result.ResultCode}},
+		Type:    notify.Success,
+		Title:   "로또 구매 완료",
+		Message: fmt.Sprintf("%d회 로또 구매를 완료했습니다.", roundNumber),
+		Details: []notify.KV{
+			{Key: "회차", Value: fmt.Sprintf("%d회", roundNumber)},
+			{Key: "결제금액", Value: format.KoreanNumber(constants.TotalPurchaseCost) + "원"},
+			{Key: "잔액", Value: format.Currency(info.Balance - constants.TotalPurchaseCost)},
+		},
 	})
-
-	return PurchaseOutcome{
-		Success: false,
-		Error:   result.Result.ResultMsg,
-		Code:    result.Result.ResultCode,
-	}
+	return constants.TotalPurchaseCost
 }
 
-func purchaseFailure(message string, collector *notify.Collector) PurchaseOutcome {
+// purchaseFailure reports err and returns the amount spent: always 0.
+func purchaseFailure(err error, collector *notify.Collector) int {
 	collector.Add(notify.Payload{
 		Type:    notify.Error,
 		Title:   titleBuyFail,
-		Message: "구매 중 오류가 발생했습니다: " + message,
+		Message: "구매 중 오류가 발생했습니다: " + err.Error(),
 	})
-	return PurchaseOutcome{Success: false, Error: message}
+	return 0
 }

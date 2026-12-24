@@ -73,37 +73,41 @@ func execBuyForm(t *testing.T, stub *testutil.StubDoer) url.Values {
 	return v
 }
 
+// assertBuyFailed checks that nothing was spent and that the failure was
+// notified once with exactly this message.
+func assertBuyFailed(t *testing.T, spent int, col *notify.Collector, message string) {
+	t.Helper()
+	if spent != 0 {
+		t.Errorf("spent = %d, want 0", spent)
+	}
+	payloads := col.Payloads()
+	if len(payloads) != 1 {
+		t.Fatalf("expected 1 payload, got %+v", payloads)
+	}
+	if p := payloads[0]; p.Type != notify.Error || p.Title != "로또 구매 실패" || p.Message != message {
+		t.Errorf("payload = %+v, want message %q", p, message)
+	}
+}
+
 func TestPurchaseReadyFailure(t *testing.T) {
 	client, _ := buyClient(testutil.StubResponse{Status: 500}, execBuySuccess, nil, nil)
-	out := purchaseLottery(client, buyNow(t), &notify.Collector{})
-	if out.Success {
-		t.Fatal("expected failure")
-	}
-	if !strings.Contains(out.Error, "Purchase ready failed") || !strings.Contains(out.Error, "500") {
-		t.Errorf("error = %q", out.Error)
-	}
+	col := &notify.Collector{}
+	spent := purchaseLottery(client, buyNow(t), col)
+	assertBuyFailed(t, spent, col, "구매 중 오류가 발생했습니다: Purchase ready failed: 500")
 }
 
 func TestPurchaseExecutionFailure(t *testing.T) {
 	client, _ := buyClient(readyOK, testutil.StubResponse{Status: 502}, nil, nil)
-	out := purchaseLottery(client, buyNow(t), &notify.Collector{})
-	if out.Success || !strings.Contains(out.Error, "Purchase execution failed") || !strings.Contains(out.Error, "502") {
-		t.Errorf("out = %+v", out)
-	}
+	col := &notify.Collector{}
+	spent := purchaseLottery(client, buyNow(t), col)
+	assertBuyFailed(t, spent, col, "구매 중 오류가 발생했습니다: Purchase execution failed: 502")
 }
 
 func TestPurchaseSuccess(t *testing.T) {
 	client, stub := buyClient(readyOK, execBuySuccess, nil, nil)
 	col := &notify.Collector{}
-	out := purchaseLottery(client, buyNow(t), col)
-	if !out.Success {
-		t.Fatalf("expected success, got %+v", out)
-	}
-	if out.RoundNumber != 1203 || out.GameCount != 5 || out.TotalAmount != 5000 {
-		t.Errorf("out = %+v", out)
-	}
-	if out.PurchaseDate != "2026-05-11T01:00:00Z" {
-		t.Errorf("PurchaseDate = %q", out.PurchaseDate)
+	if spent := purchaseLottery(client, buyNow(t), col); spent != 5000 {
+		t.Fatalf("spent = %d, want 5000; payloads = %+v", spent, col.Payloads())
 	}
 
 	if _, ok := findRequest(stub, "egovUserReadySocket"); !ok {
@@ -111,6 +115,9 @@ func TestPurchaseSuccess(t *testing.T) {
 	}
 
 	form := execBuyForm(t, stub)
+	if form.Get("round") != "1203" {
+		t.Errorf("round = %q", form.Get("round"))
+	}
 	if form.Get("direct") != "INTCOM2" {
 		t.Errorf("direct = %q", form.Get("direct"))
 	}
@@ -172,33 +179,25 @@ func TestPurchaseLimitExceeded(t *testing.T) {
 	exec := testutil.JSON(`{"loginYn":"Y","result":{"resultCode":"-7","resultMsg":"[온라인복권 주간 구매한도] 초과되었습니다."}}`)
 	client, _ := buyClient(readyOK, exec, nil, nil)
 	col := &notify.Collector{}
-	out := purchaseLottery(client, buyNow(t), col)
-	if out.Success || out.Code != "-7" || !strings.Contains(out.Error, "구매한도") {
-		t.Errorf("out = %+v", out)
-	}
-	if col.Payloads()[0].Type != notify.Error || col.Payloads()[0].Title != "로또 구매 실패" {
-		t.Errorf("expected error payload: %+v", col.Payloads()[0])
+	spent := purchaseLottery(client, buyNow(t), col)
+	assertBuyFailed(t, spent, col, "[온라인복권 주간 구매한도] 초과되었습니다.")
+	if code := detailValue(col.Payloads()[0], "오류코드"); code != "-7" {
+		t.Errorf("오류코드 = %q, want -7", code)
 	}
 }
 
 func TestPurchaseNetworkErrorOnReady(t *testing.T) {
 	client, _ := buyClient(readyOK, execBuySuccess, errors.New("Network error"), nil)
 	col := &notify.Collector{}
-	out := purchaseLottery(client, buyNow(t), col)
-	if out.Success || !strings.Contains(out.Error, "Network error") {
-		t.Errorf("out = %+v", out)
-	}
-	if col.Payloads()[0].Type != notify.Error || col.Payloads()[0].Title != "로또 구매 실패" {
-		t.Errorf("expected error payload: %+v", col.Payloads()[0])
-	}
+	spent := purchaseLottery(client, buyNow(t), col)
+	assertBuyFailed(t, spent, col, "구매 중 오류가 발생했습니다: Network error")
 }
 
 func TestPurchaseNetworkErrorOnExecution(t *testing.T) {
 	client, _ := buyClient(readyOK, execBuySuccess, nil, errors.New("Network error"))
-	out := purchaseLottery(client, buyNow(t), &notify.Collector{})
-	if out.Success || !strings.Contains(out.Error, "Network error") {
-		t.Errorf("out = %+v", out)
-	}
+	col := &notify.Collector{}
+	spent := purchaseLottery(client, buyNow(t), col)
+	assertBuyFailed(t, spent, col, "구매 중 오류가 발생했습니다: Network error")
 }
 
 func TestPurchaseCollectorSuccess(t *testing.T) {
