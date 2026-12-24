@@ -42,8 +42,10 @@ func (c *Client) ReservePensionNextWeek() PensionReserveOutcome {
 	return reservePensionNextWeek(c.http, c.collector)
 }
 
-// Buy purchases 5 auto-pick lottery games.
-func (c *Client) Buy() PurchaseOutcome { return purchaseLottery(c.http, c.collector) }
+// Buy purchases 5 auto-pick lottery games for the first draw on or after now.
+func (c *Client) Buy(now time.Time) PurchaseOutcome {
+	return purchaseLottery(c.http, now, c.collector)
+}
 
 // CheckWinning checks the previous week's winning results.
 func (c *Client) CheckWinning(now time.Time) []WinningResult {

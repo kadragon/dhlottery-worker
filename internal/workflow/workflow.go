@@ -22,7 +22,7 @@ type Client interface {
 	Login() error
 	CheckDeposit(requiredAmount int) (bool, error)
 	ReservePensionNextWeek() dhlottery.PensionReserveOutcome
-	Buy() dhlottery.PurchaseOutcome
+	Buy(now time.Time) dhlottery.PurchaseOutcome
 	CheckWinning(now time.Time) []dhlottery.WinningResult
 	AggregateLedgerIncremental(startDate string, now time.Time, prev *checkpoint.Checkpoint) (dhlottery.LedgerSummary, *checkpoint.Checkpoint, bool)
 	Collector() *notify.Collector
@@ -72,7 +72,7 @@ func RunWorkflow(now time.Time, client Client) bool {
 		var weeklyPurchase int
 		if canPurchase {
 			pension := client.ReservePensionNextWeek()
-			purchase := client.Buy()
+			purchase := client.Buy(now)
 			if pension.Success {
 				weeklyPurchase += pension.TotalAmount
 			}

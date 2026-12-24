@@ -4,9 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kadragon/dhlottery-worker/internal/httpclient"
 	"github.com/kadragon/dhlottery-worker/internal/notify"
@@ -48,6 +48,9 @@ func buyClient(ready, exec testutil.StubResponse, readyErr, execErr error) (*htt
 	return httpclient.NewWithDoer(stub), stub
 }
 
+// buyNow is a Monday run at the scheduled 10:00 KST.
+func buyNow(t *testing.T) time.Time { return parseTime(t, "2026-05-11T10:00:00+09:00") }
+
 func findRequest(stub *testutil.StubDoer, substr string) (testutil.RecordedRequest, bool) {
 	for _, r := range stub.Requests {
 		if strings.Contains(r.URL, substr) {
@@ -72,7 +75,7 @@ func execBuyForm(t *testing.T, stub *testutil.StubDoer) url.Values {
 
 func TestPurchaseReadyFailure(t *testing.T) {
 	client, _ := buyClient(testutil.StubResponse{Status: 500}, execBuySuccess, nil, nil)
-	out := purchaseLottery(client, &notify.Collector{})
+	out := purchaseLottery(client, buyNow(t), &notify.Collector{})
 	if out.Success {
 		t.Fatal("expected failure")
 	}
@@ -83,7 +86,7 @@ func TestPurchaseReadyFailure(t *testing.T) {
 
 func TestPurchaseExecutionFailure(t *testing.T) {
 	client, _ := buyClient(readyOK, testutil.StubResponse{Status: 502}, nil, nil)
-	out := purchaseLottery(client, &notify.Collector{})
+	out := purchaseLottery(client, buyNow(t), &notify.Collector{})
 	if out.Success || !strings.Contains(out.Error, "Purchase execution failed") || !strings.Contains(out.Error, "502") {
 		t.Errorf("out = %+v", out)
 	}
@@ -92,15 +95,15 @@ func TestPurchaseExecutionFailure(t *testing.T) {
 func TestPurchaseSuccess(t *testing.T) {
 	client, stub := buyClient(readyOK, execBuySuccess, nil, nil)
 	col := &notify.Collector{}
-	out := purchaseLottery(client, col)
+	out := purchaseLottery(client, buyNow(t), col)
 	if !out.Success {
 		t.Fatalf("expected success, got %+v", out)
 	}
 	if out.RoundNumber != 1203 || out.GameCount != 5 || out.TotalAmount != 5000 {
 		t.Errorf("out = %+v", out)
 	}
-	if out.PurchaseDate == "" {
-		t.Error("PurchaseDate should be set")
+	if out.PurchaseDate != "2026-05-11T01:00:00Z" {
+		t.Errorf("PurchaseDate = %q", out.PurchaseDate)
 	}
 
 	if _, ok := findRequest(stub, "egovUserReadySocket"); !ok {
@@ -124,11 +127,10 @@ func TestPurchaseSuccess(t *testing.T) {
 	if !strings.Contains(param, `"genType":"0"`) || !strings.Contains(param, `"arrGameChoiceNum":null`) {
 		t.Errorf("param JSON = %q", param)
 	}
-	dateRe := regexp.MustCompile(`^\d{4}/\d{2}/\d{2}$`)
-	if !dateRe.MatchString(form.Get("ROUND_DRAW_DATE")) {
+	if form.Get("ROUND_DRAW_DATE") != "2026/05/16" { // the Saturday after buyNow
 		t.Errorf("ROUND_DRAW_DATE = %q", form.Get("ROUND_DRAW_DATE"))
 	}
-	if !dateRe.MatchString(form.Get("WAMT_PAY_TLMT_END_DT")) {
+	if form.Get("WAMT_PAY_TLMT_END_DT") != "2027/05/17" { // draw date + 1 year + 1 day
 		t.Errorf("WAMT_PAY_TLMT_END_DT = %q", form.Get("WAMT_PAY_TLMT_END_DT"))
 	}
 
@@ -160,7 +162,7 @@ func TestPurchaseSuccess(t *testing.T) {
 
 func TestPurchaseReadyIPUsed(t *testing.T) {
 	client, stub := buyClient(testutil.JSON(`{"direct_yn":"N","ready_ip":"TESTSERVER","ready_time":"0","ready_cnt":"0"}`), execBuySuccess, nil, nil)
-	purchaseLottery(client, &notify.Collector{})
+	purchaseLottery(client, buyNow(t), &notify.Collector{})
 	if execBuyForm(t, stub).Get("direct") != "TESTSERVER" {
 		t.Error("ready_ip should be used as direct param")
 	}
@@ -170,7 +172,7 @@ func TestPurchaseLimitExceeded(t *testing.T) {
 	exec := testutil.JSON(`{"loginYn":"Y","result":{"resultCode":"-7","resultMsg":"[온라인복권 주간 구매한도] 초과되었습니다."}}`)
 	client, _ := buyClient(readyOK, exec, nil, nil)
 	col := &notify.Collector{}
-	out := purchaseLottery(client, col)
+	out := purchaseLottery(client, buyNow(t), col)
 	if out.Success || out.Code != "-7" || !strings.Contains(out.Error, "구매한도") {
 		t.Errorf("out = %+v", out)
 	}
@@ -182,7 +184,7 @@ func TestPurchaseLimitExceeded(t *testing.T) {
 func TestPurchaseNetworkErrorOnReady(t *testing.T) {
 	client, _ := buyClient(readyOK, execBuySuccess, errors.New("Network error"), nil)
 	col := &notify.Collector{}
-	out := purchaseLottery(client, col)
+	out := purchaseLottery(client, buyNow(t), col)
 	if out.Success || !strings.Contains(out.Error, "Network error") {
 		t.Errorf("out = %+v", out)
 	}
@@ -193,7 +195,7 @@ func TestPurchaseNetworkErrorOnReady(t *testing.T) {
 
 func TestPurchaseNetworkErrorOnExecution(t *testing.T) {
 	client, _ := buyClient(readyOK, execBuySuccess, nil, errors.New("Network error"))
-	out := purchaseLottery(client, &notify.Collector{})
+	out := purchaseLottery(client, buyNow(t), &notify.Collector{})
 	if out.Success || !strings.Contains(out.Error, "Network error") {
 		t.Errorf("out = %+v", out)
 	}
@@ -202,7 +204,7 @@ func TestPurchaseNetworkErrorOnExecution(t *testing.T) {
 func TestPurchaseCollectorSuccess(t *testing.T) {
 	client, _ := buyClient(readyOK, execBuySuccess, nil, nil)
 	col := &notify.Collector{}
-	purchaseLottery(client, col)
+	purchaseLottery(client, buyNow(t), col)
 	if len(col.Payloads()) != 1 || col.Payloads()[0].Type != notify.Success {
 		t.Errorf("expected 1 success payload, got %+v", col.Payloads())
 	}
