@@ -205,6 +205,8 @@ func TestCheckWinningFailures(t *testing.T) {
 		"transient status twice": {[]testutil.StubResponse{{Status: 503}}, 2},
 		"permanent status":       {[]testutil.StubResponse{{Status: 404}}, 1},
 		"unparseable body":       {[]testutil.StubResponse{{Status: 200, Body: "<html>not json</html>"}}, 1},
+		"no data":                {[]testutil.StubResponse{testutil.JSON(`{}`)}, 1},
+		"null data":              {[]testutil.StubResponse{testutil.JSON(`{"data":null}`)}, 1},
 		"redirect": {[]testutil.StubResponse{{
 			Status: 302,
 			Header: http.Header{"Location": {"https://www.dhlottery.co.kr/errorPage"}},
@@ -223,6 +225,34 @@ func TestCheckWinningFailures(t *testing.T) {
 			}
 			if len(stub.Requests) != tc.requests {
 				t.Errorf("requests = %d, want %d", len(stub.Requests), tc.requests)
+			}
+		})
+	}
+}
+
+// Rows alongside (or after) a zero or missing data.total mean the total is
+// unusable for paging, so the check fails instead of reporting a partial amount.
+func TestCheckWinningZeroTotalWithRowsFails(t *testing.T) {
+	const row = `{"epsdRflDt":"2025-12-10","ltWnAmt":5000}`
+	page1 := testutil.JSON(`{"data":{"total":2,"list":[` + row + `]}}`)
+	for name, responses := range map[string][]testutil.StubResponse{
+		"total zero":                {testutil.JSON(`{"data":{"total":0,"list":[` + row + `]}}`)},
+		"total missing":             {testutil.JSON(`{"data":{"list":[` + row + `]}}`)},
+		"total zero on later page":  {page1, testutil.JSON(`{"data":{"total":0,"list":[` + row + `]}}`)},
+		"total zero, no later rows": {page1, testutil.JSON(`{"data":{"total":0,"list":[]}}`)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := captureLogs(t)
+			stub := &testutil.StubDoer{Handler: testutil.Sequence(responses...)}
+			results, ok := checkWinning(httpclient.NewWithDoer(stub), parseTime(t, "2025-12-15T10:00:00+09:00"))
+			if ok || len(results) != 0 {
+				t.Errorf("expected a failed check, got %+v, ok=%v", results, ok)
+			}
+			if len(stub.Requests) != len(responses) {
+				t.Errorf("requests = %d, want %d", len(stub.Requests), len(responses))
+			}
+			if logEvents(t, logs)["ledger_total_anomaly"] != "error" {
+				t.Errorf("missing ledger_total_anomaly error; logs: %s", logs.String())
 			}
 		})
 	}
@@ -617,13 +647,15 @@ func TestAggregateLedgerTransportErrorRetried(t *testing.T) {
 	}
 }
 
-// Permanent failures (non-transient status, redirect, unparseable body) fail
-// immediately without a wasted retry.
+// Permanent failures (non-transient status, redirect, unparseable body, no
+// data object) fail immediately without a wasted retry.
 func TestAggregateLedgerPermanentFailureNotRetried(t *testing.T) {
 	cases := map[string]testutil.StubResponse{
-		"404":      {Status: 404, Body: "not found"},
-		"redirect": {Status: 302, Header: http.Header{"Location": {"/login"}}},
-		"bad json": {Status: 200, Body: "<html>maintenance</html>"},
+		"404":       {Status: 404, Body: "not found"},
+		"redirect":  {Status: 302, Header: http.Header{"Location": {"/login"}}},
+		"bad json":  {Status: 200, Body: "<html>maintenance</html>"},
+		"no data":   {Status: 200, Body: `{}`},
+		"null data": {Status: 200, Body: `{"data":null}`},
 	}
 	for name, resp := range cases {
 		t.Run(name, func(t *testing.T) {
