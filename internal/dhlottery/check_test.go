@@ -230,9 +230,9 @@ func TestCheckWinningFailures(t *testing.T) {
 	}
 }
 
-// Rows alongside (or after) a zero or missing data.total mean the total is
+// A negative data.total, or a zero or missing one once rows were read, is
 // unusable for paging, so the check fails instead of reporting a partial amount.
-func TestCheckWinningZeroTotalWithRowsFails(t *testing.T) {
+func TestCheckWinningBadTotalFails(t *testing.T) {
 	const row = `{"epsdRflDt":"2025-12-10","ltWnAmt":5000}`
 	page1 := testutil.JSON(`{"data":{"total":2,"list":[` + row + `]}}`)
 	for name, responses := range map[string][]testutil.StubResponse{
@@ -240,6 +240,9 @@ func TestCheckWinningZeroTotalWithRowsFails(t *testing.T) {
 		"total missing":             {testutil.JSON(`{"data":{"list":[` + row + `]}}`)},
 		"total zero on later page":  {page1, testutil.JSON(`{"data":{"total":0,"list":[` + row + `]}}`)},
 		"total zero, no later rows": {page1, testutil.JSON(`{"data":{"total":0,"list":[]}}`)},
+		"negative total":            {testutil.JSON(`{"data":{"total":-1,"list":[` + row + `]}}`)},
+		"negative total, no rows":   {testutil.JSON(`{"data":{"total":-1,"list":[]}}`)},
+		"negative total later":      {page1, testutil.JSON(`{"data":{"total":-1,"list":[]}}`)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			logs := captureLogs(t)
@@ -707,6 +710,16 @@ func TestAggregateLedgerTotalAnomalyFails(t *testing.T) {
 			testutil.StubResponse{Status: 200, Body: `{"data":{"total":2,"list":[{"ltGdsCd":"LO40","prchsQty":5}]}}`},
 			testutil.StubResponse{Status: 200, Body: `{"data":{"total":0,"list":[{"ltGdsCd":"LO40","prchsQty":5}]}}`},
 		),
+		"negative total with rows": testutil.Sequence(
+			testutil.StubResponse{Status: 200, Body: `{"data":{"total":-1,"list":[{"ltGdsCd":"LO40","prchsQty":5}]}}`},
+		),
+		"negative total without rows": testutil.Sequence(
+			testutil.StubResponse{Status: 200, Body: `{"data":{"total":-1,"list":[]}}`},
+		),
+		"later page negative total": testutil.Sequence(
+			testutil.StubResponse{Status: 200, Body: `{"data":{"total":2,"list":[{"ltGdsCd":"LO40","prchsQty":5}]}}`},
+			testutil.StubResponse{Status: 200, Body: `{"data":{"total":-1,"list":[]}}`},
+		),
 	}
 	for name, handler := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -722,20 +735,30 @@ func TestAggregateLedgerTotalAnomalyFails(t *testing.T) {
 	}
 }
 
-// A settled window cut short by a zero data.total on a later page must not
-// produce a checkpoint: its partial sum would be frozen in for later runs.
-func TestAggregateLedgerLaterTotalZeroNoCheckpoint(t *testing.T) {
-	stub := &testutil.StubDoer{Handler: testutil.Sequence(
-		testutil.StubResponse{Status: 200, Body: `{"data":{"total":2,"list":[{"ltGdsCd":"LO40","prchsQty":5}]}}`},
-		testutil.StubResponse{Status: 200, Body: `{"data":{"total":0,"list":[]}}`},
-	)}
-	s, cp, ok := aggregateLedgerIncremental(httpclient.NewWithDoer(stub), "20260401", aggNow(t), nil)
-	if ok || cp != nil || s != (LedgerSummary{}) {
-		t.Errorf("expected (zero, nil, false), got (%+v, %+v, %v)", s, cp, ok)
+// A settled window cut short by a zero or negative data.total on a later page
+// must not produce a checkpoint: its partial sum would be frozen in for later
+// runs. Only the first window is short, so a scan that accepts it would succeed.
+func TestAggregateLedgerLaterBadTotalNoCheckpoint(t *testing.T) {
+	for _, total := range []string{"0", "-1"} {
+		t.Run("total "+total, func(t *testing.T) {
+			stub := &testutil.StubDoer{Handler: func(n int, _ testutil.RecordedRequest) (testutil.StubResponse, error) {
+				switch n {
+				case 0:
+					return testutil.JSON(`{"data":{"total":2,"list":[{"ltGdsCd":"LO40","prchsQty":5}]}}`), nil
+				case 1:
+					return testutil.JSON(`{"data":{"total":` + total + `,"list":[]}}`), nil
+				}
+				return testutil.JSON(`{"data":{"total":0,"list":[]}}`), nil
+			}}
+			s, cp, ok := aggregateLedgerIncremental(httpclient.NewWithDoer(stub), "20260401", aggNow(t), nil)
+			if ok || cp != nil || s != (LedgerSummary{}) {
+				t.Errorf("expected (zero, nil, false), got (%+v, %+v, %v)", s, cp, ok)
+			}
+		})
 	}
 }
 
-// Over-delivery and a data.total drifting to another nonzero value do not lose
+// Over-delivery and a data.total drifting to another positive value do not lose
 // rows, so the window still completes; they only log a ledger_total_anomaly
 // warning.
 func TestAggregateLedgerTotalAnomalyWarns(t *testing.T) {
