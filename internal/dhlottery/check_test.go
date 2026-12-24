@@ -218,6 +218,7 @@ func TestCheckWinningFailures(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			noLedgerSleep(t)
+			logs := captureLogs(t)
 			stub := &testutil.StubDoer{Handler: testutil.Sequence(tc.responses...)}
 			results, ok := checkWinning(httpclient.NewWithDoer(stub), parseTime(t, "2025-12-15T10:00:00+09:00"))
 			if ok || len(results) != 0 {
@@ -225,6 +226,9 @@ func TestCheckWinningFailures(t *testing.T) {
 			}
 			if len(stub.Requests) != tc.requests {
 				t.Errorf("requests = %d, want %d", len(stub.Requests), tc.requests)
+			}
+			if logEvents(t, logs)["winning_check_failed"] != "error" {
+				t.Errorf("missing winning_check_failed error; logs: %s", logs.String())
 			}
 		})
 	}
@@ -254,8 +258,9 @@ func TestCheckWinningBadTotalFails(t *testing.T) {
 			if len(stub.Requests) != len(responses) {
 				t.Errorf("requests = %d, want %d", len(stub.Requests), len(responses))
 			}
-			if logEvents(t, logs)["ledger_total_anomaly"] != "error" {
-				t.Errorf("missing ledger_total_anomaly error; logs: %s", logs.String())
+			events := logEvents(t, logs)
+			if events["ledger_total_anomaly"] != "error" || events["winning_check_failed"] != "error" {
+				t.Errorf("want ledger_total_anomaly and winning_check_failed errors; logs: %s", logs.String())
 			}
 		})
 	}
