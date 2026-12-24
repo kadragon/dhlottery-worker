@@ -32,10 +32,10 @@ func statusResp(s int) testutil.StubResponse {
 	return testutil.StubResponse{Status: s, Body: `{"ok":false}`}
 }
 
-func TestSendNotificationURLAndBody(t *testing.T) {
+func TestSendURLAndBody(t *testing.T) {
 	stub := installDoer(t, testutil.Sequence(okResp()))
 
-	ok := SendNotification(Payload{Type: Success, Title: "Test Title", Message: "Test Message"})
+	ok := SendCombinedNotification([]Payload{Payload{Type: Success, Title: "Test Title", Message: "Test Message"}})
 	if !ok {
 		t.Fatal("expected success")
 	}
@@ -78,12 +78,12 @@ func TestFormatMessageDetailsAndEmoji(t *testing.T) {
 	}
 	for _, c := range cases {
 		stub := installDoer(t, testutil.Sequence(okResp()))
-		SendNotification(Payload{
+		SendCombinedNotification([]Payload{{
 			Type:    c.typ,
 			Title:   "T",
 			Message: "M",
 			Details: []KV{{Key: "gameCount", Value: "5"}, {Key: "roundNumber", Value: "1145"}},
-		})
+		}})
 		var body telegramMessage
 		json.Unmarshal([]byte(stub.Requests[0].Body), &body)
 		if !strings.Contains(body.Text, c.emoji) {
@@ -101,7 +101,7 @@ func TestFormatMessageDetailsAndEmoji(t *testing.T) {
 
 func TestPermanent4xxNoRetry(t *testing.T) {
 	stub := installDoer(t, testutil.Sequence(statusResp(400)))
-	if SendNotification(Payload{Type: Success, Title: "T", Message: "M"}) {
+	if SendCombinedNotification([]Payload{Payload{Type: Success, Title: "T", Message: "M"}}) {
 		t.Error("expected false on 400")
 	}
 	if len(stub.Requests) != 1 {
@@ -111,7 +111,7 @@ func TestPermanent4xxNoRetry(t *testing.T) {
 
 func TestPermanent401NoRetry(t *testing.T) {
 	stub := installDoer(t, testutil.Sequence(statusResp(401)))
-	if SendNotification(Payload{Type: Success, Title: "T", Message: "M"}) {
+	if SendCombinedNotification([]Payload{Payload{Type: Success, Title: "T", Message: "M"}}) {
 		t.Error("expected false on 401")
 	}
 	if len(stub.Requests) != 1 {
@@ -127,13 +127,13 @@ func TestNetworkErrorRetriesThenFails(t *testing.T) {
 	stub := installDoer(t, func(int, testutil.RecordedRequest) (testutil.StubResponse, error) {
 		return testutil.StubResponse{}, errors.New("Network error")
 	})
-	if SendNotification(Payload{Type: Success, Title: "T", Message: "M"}) {
+	if SendCombinedNotification([]Payload{Payload{Type: Success, Title: "T", Message: "M"}}) {
 		t.Error("expected false after network failures")
 	}
 	if len(stub.Requests) != 3 {
 		t.Errorf("expected 3 attempts (1+2 retries), got %d", len(stub.Requests))
 	}
-	if !strings.Contains(errBuf.String(), "telegram_send_failed") {
+	if !strings.Contains(errBuf.String(), "telegram_combined_send_failed") {
 		t.Errorf("expected failure log, got %q", errBuf.String())
 	}
 }
@@ -144,7 +144,7 @@ func TestRetryLogsOneBasedAttempt(t *testing.T) {
 	defer logger.SetWriters(os.Stdout, os.Stderr)
 
 	installDoer(t, testutil.Sequence(statusResp(500)))
-	SendNotification(Payload{Type: Error, Title: "T", Message: "M"})
+	SendCombinedNotification([]Payload{Payload{Type: Error, Title: "T", Message: "M"}})
 	for _, want := range []string{`"attempt":1`, `"attempt":2`} {
 		if !strings.Contains(errBuf.String(), want) {
 			t.Errorf("retry log missing %s, got %q", want, errBuf.String())
@@ -157,7 +157,7 @@ func TestRetryLogsOneBasedAttempt(t *testing.T) {
 
 func TestRetryOn5xxThenFails(t *testing.T) {
 	stub := installDoer(t, testutil.Sequence(statusResp(500)))
-	if SendNotification(Payload{Type: Error, Title: "T", Message: "M"}) {
+	if SendCombinedNotification([]Payload{Payload{Type: Error, Title: "T", Message: "M"}}) {
 		t.Error("expected false after 5xx")
 	}
 	if len(stub.Requests) != 3 {
@@ -167,7 +167,7 @@ func TestRetryOn5xxThenFails(t *testing.T) {
 
 func TestRetryRecoversOn503ThenSuccess(t *testing.T) {
 	stub := installDoer(t, testutil.Sequence(statusResp(503), okResp()))
-	if !SendNotification(Payload{Type: Success, Title: "T", Message: "M"}) {
+	if !SendCombinedNotification([]Payload{Payload{Type: Success, Title: "T", Message: "M"}}) {
 		t.Error("expected success after recovery")
 	}
 	if len(stub.Requests) != 2 {
@@ -177,7 +177,7 @@ func TestRetryRecoversOn503ThenSuccess(t *testing.T) {
 
 func TestRetryOn429(t *testing.T) {
 	stub := installDoer(t, testutil.Sequence(statusResp(429), okResp()))
-	if !SendNotification(Payload{Type: Success, Title: "T", Message: "M"}) {
+	if !SendCombinedNotification([]Payload{Payload{Type: Success, Title: "T", Message: "M"}}) {
 		t.Error("expected success after 429 retry")
 	}
 	if len(stub.Requests) != 2 {
@@ -187,7 +187,7 @@ func TestRetryOn429(t *testing.T) {
 
 func TestSuccessImmediate(t *testing.T) {
 	stub := installDoer(t, testutil.Sequence(okResp()))
-	if !SendNotification(Payload{Type: Success, Title: "T", Message: "M"}) {
+	if !SendCombinedNotification([]Payload{Payload{Type: Success, Title: "T", Message: "M"}}) {
 		t.Error("expected immediate success")
 	}
 	if len(stub.Requests) != 1 {
@@ -240,7 +240,7 @@ func TestMissingEnvDoesNotCallAPI(t *testing.T) {
 	})
 	t.Setenv("TELEGRAM_BOT_TOKEN", "") // empty -> env.Get errors
 
-	if SendNotification(Payload{Type: Success, Title: "T", Message: "M"}) {
+	if SendCombinedNotification([]Payload{Payload{Type: Success, Title: "T", Message: "M"}}) {
 		t.Error("expected false when token missing")
 	}
 	if len(stub.Requests) != 0 {

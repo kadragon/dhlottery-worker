@@ -124,7 +124,7 @@ func purchaseLottery(client *httpclient.Client, collector *notify.Collector) Pur
 	}
 
 	if result.Result.ResultCode == constants.PurchaseSuccessCode {
-		notify.Notify(notify.Payload{
+		collector.Add(notify.Payload{
 			Type:    notify.Success,
 			Title:   "로또 구매 완료",
 			Message: fmt.Sprintf("%d회 로또 구매를 완료했습니다.", roundNumber),
@@ -133,7 +133,7 @@ func purchaseLottery(client *httpclient.Client, collector *notify.Collector) Pur
 				{Key: "결제금액", Value: format.KoreanNumber(constants.TotalPurchaseCost) + "원"},
 				{Key: "잔액", Value: format.Currency(info.Balance - constants.TotalPurchaseCost)},
 			},
-		}, collector)
+		})
 
 		return PurchaseOutcome{
 			Success:      true,
@@ -145,12 +145,12 @@ func purchaseLottery(client *httpclient.Client, collector *notify.Collector) Pur
 		}
 	}
 
-	notify.Notify(notify.Payload{
+	collector.Add(notify.Payload{
 		Type:    notify.Error,
 		Title:   titleBuyFail,
 		Message: result.Result.ResultMsg,
 		Details: []notify.KV{{Key: detailErrCode, Value: result.Result.ResultCode}},
-	}, collector)
+	})
 
 	return PurchaseOutcome{
 		Success: false,
@@ -160,10 +160,10 @@ func purchaseLottery(client *httpclient.Client, collector *notify.Collector) Pur
 }
 
 func purchaseFailure(message string, collector *notify.Collector) PurchaseOutcome {
-	notify.Notify(notify.Payload{
+	collector.Add(notify.Payload{
 		Type:    notify.Error,
 		Title:   titleBuyFail,
 		Message: "구매 중 오류가 발생했습니다: " + message,
-	}, collector)
+	})
 	return PurchaseOutcome{Success: false, Error: message}
 }
