@@ -37,13 +37,16 @@ func (c *Client) CheckDeposit(requiredAmount int) (bool, error) {
 	return checkDeposit(c.http, requiredAmount, c.collector)
 }
 
-// ReservePensionNextWeek reserves next week's pension 720+ ticket.
-func (c *Client) ReservePensionNextWeek() PensionReserveOutcome {
+// ReservePensionNextWeek reserves next week's pension 720+ ticket and returns
+// the KRW spent in this run: 0 on failure and when the round was already
+// reserved.
+func (c *Client) ReservePensionNextWeek() int {
 	return reservePensionNextWeek(c.http, c.collector)
 }
 
-// Buy purchases 5 auto-pick lottery games for the first draw on or after now.
-func (c *Client) Buy(now time.Time) PurchaseOutcome {
+// Buy purchases 5 auto-pick lottery games for the first draw on or after now
+// and returns the KRW spent: 0 when nothing was bought.
+func (c *Client) Buy(now time.Time) int {
 	return purchaseLottery(c.http, now, c.collector)
 }
 

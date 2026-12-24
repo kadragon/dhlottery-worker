@@ -15,7 +15,7 @@ Three shapes are in use. Pick the one that matches the orchestrator's treatment 
 | Pattern | When to use | Modules |
 |---------|------------|---------|
 | **Return error** | Downstream work cannot proceed without the value. The orchestrator collects the error into a notification and branches. | `auth.go` (login, initSession, RSA fetch), `account.go` (balance/round fetch) → surfaced via `Client.Login` / `Client.CheckDeposit` |
-| **Return outcome** | Failure must not abort the workflow, but the caller wants a typed result. The function handles errors internally, pushes its own notification, then returns a value (never an error). | `buy.go` (`PurchaseOutcome`), `pension_reserve.go` (`PensionReserveOutcome`), `charge.go` (`bool` canPurchase) |
+| **Return outcome** | Failure must not abort the workflow, but the caller wants a result. The function handles errors internally, pushes its own notification, then returns a value (never an error). | `buy.go`, `pension_reserve.go` (`int`: KRW spent this run, 0 when nothing was bought), `charge.go` (`bool` canPurchase) |
 | **Return ok flag** | Failure must not abort the workflow, but the caller must tell it from "nothing to report". The function logs the failure and returns `ok=false`; the settlement then shows `조회 실패` instead of a zero. | `check.go` — `checkWinning()` (`[]WinningResult, bool`), `aggregateLedgerIncremental()` |
 
 **Anti-patterns:**
@@ -47,7 +47,7 @@ Three shapes are in use. Pick the one that matches the orchestrator's treatment 
 | Files | `snake_case.go` | `pension_reserve.go` |
 | Exported identifiers | `PascalCase` | `EncryptElQ`, `Client`, `KoreanNumber` |
 | Unexported identifiers | `camelCase` | `checkDeposit`, `purchaseLottery` |
-| Types | `PascalCase` | `AccountInfo`, `PurchaseOutcome` |
+| Types | `PascalCase` | `AccountInfo`, `WinningResult` |
 | Constants | `PascalCase` (exported) / `camelCase` (pkg) | `TotalPurchaseCost`, `loginURL` |
 | Env vars | `SCREAMING_SNAKE_CASE` | `TELEGRAM_BOT_TOKEN` |
 | Test files | Same as source + `_test.go` | `auth_test.go` |

@@ -33,18 +33,6 @@ type purchaseResult struct {
 	} `json:"result"`
 }
 
-// PurchaseOutcome is the result of a purchase attempt (success or failure).
-type PurchaseOutcome struct {
-	Success      bool
-	RoundNumber  int
-	GameCount    int
-	TotalAmount  int
-	PurchaseDate string
-	Message      string
-	Error        string
-	Code         string
-}
-
 // WinningResult is a winning row from the ledger API. Rank is 0 when the API
 // omits wnRnk. Product is the lottery name (e.g. 로또6/45, 연금복권720+).
 type WinningResult struct {
@@ -99,21 +87,4 @@ type elAddMyReserveResponse struct {
 	elResultBase
 	ReserveOrderNo   string `json:"reserveOrderNo"`
 	ReserveOrderDate string `json:"reserveOrderDate"`
-}
-
-// PensionReserveOutcome is the result of a pension reserve attempt.
-type PensionReserveOutcome struct {
-	Status           string // "success" | "skipped" | "failure"
-	Success          bool
-	Skipped          bool
-	TargetRound      int
-	HasTargetRound   bool
-	TotalAmount      int
-	TicketCount      int
-	Message          string
-	ReserveOrderNo   string
-	ReserveOrderDate string
-	DuplicateRounds  []string
-	Error            string
-	Code             string
 }

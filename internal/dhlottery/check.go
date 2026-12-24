@@ -32,14 +32,7 @@ func requestLedgerPage(client *httpclient.Client, strDt, endDt string, page, per
 	q.Set("pageNum", strconv.Itoa(page))
 	q.Set("recordCountPerPage", strconv.Itoa(perPage))
 	return client.Fetch(winningLedgerURL+"?"+q.Encode(), httpclient.RequestOptions{
-		Headers: map[string]string{
-			constants.HeaderUserAgent:      constants.UserAgent,
-			"Accept":                       "application/json, text/javascript, */*; q=0.01",
-			constants.HeaderContentType:    "application/json;charset=UTF-8",
-			constants.HeaderXRequestedWith: constants.HeaderXRequestedWithValue,
-			"ajax":                         "true",
-			constants.HeaderReferer:        "https://www.dhlottery.co.kr/mypage/mylotteryledger",
-		},
+		Headers: siteJSONHeaders("https://www.dhlottery.co.kr/mypage/mylotteryledger"),
 	})
 }
 
@@ -108,32 +101,15 @@ func checkWinning(client *httpclient.Client, now time.Time) (wins []WinningResul
 	// The API filters orders, so include earlier reservations that drew last week.
 	start := compactYmd(datekst.AddDaysToYmd(r.StartDate, -ledgerSettleLagDays))
 	end := compactYmd(r.EndDate)
-	fetched := 0
-	for page := 1; page <= ledgerMaxPages; page++ {
-		data, fetchOK := fetchLedgerPageWithRetry(client, start, end, page, perPage)
-		if !fetchOK {
-			logger.Error("Winning check failed (non-fatal)", logger.Fields{logger.FieldEvent: "winning_check_failed"})
-			return nil, false
-		}
-		rows := data.Data.List
-		if unusableTotal(start, end, page, len(rows), fetched, data.Data.Total) {
-			return nil, false
-		}
-		if len(rows) == 0 && fetched < data.Data.Total {
-			logTotalAnomaly(true, "empty_page_before_total", start, end, page, 0, fetched, data.Data.Total)
-			return nil, false
-		}
-		fetched += len(rows)
-		rows = slices.DeleteFunc(rows, func(row ledgerRow) bool {
-			return row.EpsdRflDt < r.StartDate || row.EpsdRflDt > r.EndDate
-		})
-		wins = append(wins, extractWins(rows)...)
-		if fetched >= data.Data.Total {
-			return wins, true
-		}
+	rows, ok := fetchLedgerRows(client, start, end, perPage)
+	if !ok {
+		logger.Error("Winning check failed (non-fatal)", logger.Fields{logger.FieldEvent: "winning_check_failed"})
+		return nil, false
 	}
-	logger.Error("Winning check incomplete (non-fatal)", logger.Fields{logger.FieldEvent: "winning_check_failed"})
-	return nil, false
+	rows = slices.DeleteFunc(rows, func(row ledgerRow) bool {
+		return row.EpsdRflDt < r.StartDate || row.EpsdRflDt > r.EndDate
+	})
+	return extractWins(rows), true
 }
 
 // ledgerWindowDays is the per-query date span. The ledger API silently returns
@@ -209,7 +185,7 @@ func aggregateLedgerIncremental(client *httpclient.Client, startDate string, now
 		// An empty settled delta (no purchases, or a silently empty response)
 		// does not advance the checkpoint: the span is re-queried next run, so
 		// a bad read is never frozen in. Changing how rows are summed here or in
-		// aggregateWindow invalidates stored totals: bump checkpoint.schemaVersion.
+		// sumRange invalidates stored totals: bump checkpoint.schemaVersion.
 		if p > 0 {
 			next = &checkpoint.Checkpoint{
 				Start:    dashYmd(start),
@@ -283,7 +259,10 @@ func validCheckpoint(cp *checkpoint.Checkpoint, start, settled string) bool {
 // single query's date range), each window paged via data.total. Returns
 // ok=false if any window fails.
 func sumRange(client *httpclient.Client, start, end string) (purchase, winning int, ok bool) {
-	const maxWindows = 400 // backstop (~98 years) against a pathological loop
+	const (
+		maxWindows = 400 // backstop (~98 years) against a pathological loop
+		perPage    = 100
+	)
 
 	winEnd := end
 	for w := 0; w < maxWindows; w++ {
@@ -292,12 +271,16 @@ func sumRange(client *httpclient.Client, start, end string) (purchase, winning i
 			winStart = start
 		}
 
-		p, win, ok := aggregateWindow(client, winStart, winEnd)
+		rows, ok := fetchLedgerRows(client, winStart, winEnd, perPage)
 		if !ok {
 			return 0, 0, false
 		}
-		purchase += p
-		winning += win
+		for _, row := range rows {
+			purchase += row.PrchsQty * constants.CostPerGame
+			if row.LtWnAmt != nil && *row.LtWnAmt > 0 {
+				winning += *row.LtWnAmt
+			}
+		}
 
 		if winStart <= start {
 			// Reached the start date: the only legitimate completion.
@@ -314,48 +297,38 @@ func sumRange(client *httpclient.Client, start, end string) (purchase, winning i
 	return 0, 0, false
 }
 
-// aggregateWindow sums purchase and winning over a single [strDt, endDt] window,
-// paging through all rows via data.total. Returns ok=false on any fetch error
-// (after one retry), when the ledgerMaxPages backstop is exhausted before
-// data.total rows were read, or when data.total contradicts the rows (a
-// negative total on any page, a missing/zero total once rows were read, or an
-// empty page before total rows arrived), so a truncated sum is never reported
-// as complete.
-func aggregateWindow(client *httpclient.Client, strDt, endDt string) (purchase, winning int, ok bool) {
-	const perPage = 100
-
-	var fetched, total int
+// fetchLedgerRows returns every row ordered in [strDt, endDt] (YYYYMMDD, at
+// most ledgerWindowDays apart), paging via data.total. ok=false means the rows
+// are incomplete and the failure is logged: a page fetch failed (after one
+// retry), the ledgerMaxPages backstop ran out before data.total rows were read,
+// or data.total contradicts the rows (a negative total on any page, a
+// missing/zero total once rows were read, or an empty page before total rows
+// arrived). A partial read is never returned as complete.
+func fetchLedgerRows(client *httpclient.Client, strDt, endDt string, perPage int) (all []ledgerRow, ok bool) {
+	var total int
 	for page := 1; page <= ledgerMaxPages; page++ {
 		data, fetchOK := fetchLedgerPageWithRetry(client, strDt, endDt, page, perPage)
 		if !fetchOK {
-			return 0, 0, false
+			return nil, false
 		}
-		rows := len(data.Data.List)
+		rows, fetched := len(data.Data.List), len(all)
 		if unusableTotal(strDt, endDt, page, rows, fetched, data.Data.Total) {
-			return 0, 0, false
+			return nil, false
 		}
-		if page == 1 {
-			total = data.Data.Total
-		} else if data.Data.Total != total {
+		if page > 1 && data.Data.Total != total {
 			logTotalAnomaly(false, "total_changed", strDt, endDt, page, rows, fetched, data.Data.Total)
-			total = data.Data.Total // later checks follow the server's latest count
 		}
-		for _, row := range data.Data.List {
-			purchase += row.PrchsQty * constants.CostPerGame
-			if row.LtWnAmt != nil && *row.LtWnAmt > 0 {
-				winning += *row.LtWnAmt
-			}
-		}
+		total = data.Data.Total // later checks follow the server's latest count
 		if rows == 0 && fetched < total {
 			logTotalAnomaly(true, "empty_page_before_total", strDt, endDt, page, rows, fetched, total)
-			return 0, 0, false
+			return nil, false
 		}
-		fetched += rows
-		if total > 0 && fetched > total {
-			logTotalAnomaly(false, "rows_exceed_total", strDt, endDt, page, rows, fetched, total)
+		all = append(all, data.Data.List...)
+		if total > 0 && len(all) > total {
+			logTotalAnomaly(false, "rows_exceed_total", strDt, endDt, page, rows, len(all), total)
 		}
-		if len(data.Data.List) == 0 || fetched >= total {
-			return purchase, winning, true
+		if len(all) >= total {
+			return all, true
 		}
 	}
 
@@ -363,11 +336,11 @@ func aggregateWindow(client *httpclient.Client, strDt, endDt string) (purchase, 
 		logger.FieldEvent: "ledger_window_truncated",
 		"srchStrDt":       strDt,
 		"srchEndDt":       endDt,
-		"fetched":         fetched,
+		"fetched":         len(all),
 		"total":           total,
 		"maxPages":        ledgerMaxPages,
 	})
-	return 0, 0, false
+	return nil, false
 }
 
 // unusableTotal reports (and logs) a data.total that cannot bound paging: a

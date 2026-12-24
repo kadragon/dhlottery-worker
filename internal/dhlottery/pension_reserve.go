@@ -186,24 +186,13 @@ func postEncrypted(client *httpclient.Client, endpoint, plainForm, referer strin
 	return json.Unmarshal([]byte(decrypted), out)
 }
 
-func createFailure(message, code string, targetRound int, hasTargetRound bool) PensionReserveOutcome {
-	return PensionReserveOutcome{
-		Status:         "failure", //nolint:goconst // only 1 prod occurrence; test files inflate the count
-		Success:        false,
-		Skipped:        false,
-		TargetRound:    targetRound,
-		HasTargetRound: hasTargetRound,
-		Error:          message,
-		Code:           code,
-	}
-}
-
-// verifyDeposit returns the deposit, or a failure/skip outcome, or an error
-// (transport/crypto failures bubble to the top-level handler).
-func verifyDeposit(client *httpclient.Client, targetRound int, collector *notify.Collector) (int, *PensionReserveOutcome, error) {
+// verifyDeposit returns the deposit. ok=false means the reserve cannot go on
+// and the reason was notified; an error (transport/crypto) is left to the
+// top-level handler to notify.
+func verifyDeposit(client *httpclient.Client, targetRound int, collector *notify.Collector) (deposit int, ok bool, err error) {
 	var depositData elDepositResponse
 	if err := postEncrypted(client, checkDepositURL, frmAutoSerialized, reservePageURL, &depositData); err != nil {
-		return 0, nil, err
+		return 0, false, err
 	}
 
 	if depositData.ResultCode != "100" {
@@ -216,19 +205,17 @@ func verifyDeposit(client *httpclient.Client, targetRound int, collector *notify
 				{Key: detailTargetRound, Value: fmt.Sprintf("%d회", targetRound)},
 			},
 		})
-		f := createFailure(depositData.ResultMsg, depositData.ResultCode, targetRound, true)
-		return 0, &f, nil
+		return 0, false, nil
 	}
 
-	deposit, err := strconv.Atoi(depositData.Deposit)
+	deposit, err = strconv.Atoi(depositData.Deposit)
 	if err != nil {
 		collector.Add(notify.Payload{
 			Type:    notify.Error,
 			Title:   titlePensionFail,
 			Message: "연금복권 예치금 값을 파싱하지 못했습니다.",
 		})
-		f := createFailure("Invalid deposit value from EL API", "PENSION_INVALID_DEPOSIT", 0, false)
-		return 0, &f, nil
+		return 0, false, nil
 	}
 
 	if deposit < constants.PensionReserveCost {
@@ -242,18 +229,19 @@ func verifyDeposit(client *httpclient.Client, targetRound int, collector *notify
 				{Key: "보유예치금", Value: format.KoreanNumber(deposit) + "원"},
 			},
 		})
-		f := createFailure("Insufficient balance for pension reserve", "PENSION_INSUFFICIENT_DEPOSIT", targetRound, true)
-		return 0, &f, nil
+		return 0, false, nil
 	}
 
-	return deposit, nil, nil
+	return deposit, true, nil
 }
 
-func checkForDuplicates(client *httpclient.Client, ri roundInfo, deposit int, collector *notify.Collector) (*PensionReserveOutcome, error) {
+// checkForDuplicates reports whether the target round is still free to
+// reserve. ok and err read as in verifyDeposit.
+func checkForDuplicates(client *httpclient.Client, ri roundInfo, deposit int, collector *notify.Collector) (ok bool, err error) {
 	payload := buildReserveFormPayload(ri, deposit, "")
 	var dupData elCheckMyReserveResponse
 	if err := postEncrypted(client, checkMyReserveURL, payload, reservePageURL, &dupData); err != nil {
-		return nil, err
+		return false, err
 	}
 
 	if dupData.ResultCode != "100" {
@@ -266,8 +254,7 @@ func checkForDuplicates(client *httpclient.Client, ri roundInfo, deposit int, co
 				{Key: detailTargetRound, Value: fmt.Sprintf("%d회", ri.nextRound)},
 			},
 		})
-		f := createFailure(dupData.ResultMsg, dupData.ResultCode, ri.nextRound, true)
-		return &f, nil
+		return false, nil
 	}
 
 	var duplicates []string
@@ -284,28 +271,19 @@ func checkForDuplicates(client *httpclient.Client, ri roundInfo, deposit int, co
 			Message: fmt.Sprintf("대상 회차(%d회)가 이미 예약되어 예약을 건너뜁니다.", ri.nextRound),
 			Details: []notify.KV{{Key: "중복회차", Value: strings.Join(duplicates, ", ")}},
 		})
-		skipped := PensionReserveOutcome{
-			Status:          "skipped",
-			Success:         true,
-			Skipped:         true,
-			TargetRound:     ri.nextRound,
-			HasTargetRound:  true,
-			TotalAmount:     constants.PensionReserveCost,
-			TicketCount:     ticketCount,
-			Message:         "Duplicate reserve detected",
-			DuplicateRounds: duplicates,
-		}
-		return &skipped, nil
+		return false, nil
 	}
 
-	return nil, nil
+	return true, nil
 }
 
-func submitReservation(client *httpclient.Client, ri roundInfo, deposit int, collector *notify.Collector) (PensionReserveOutcome, error) {
+// submitReservation places the reserve and returns the KRW spent: 0 when the
+// site refused it, which was notified. err reads as in verifyDeposit.
+func submitReservation(client *httpclient.Client, ri roundInfo, deposit int, collector *notify.Collector) (int, error) {
 	payload := buildReserveFormPayload(ri, deposit, ri.nextDrawDateDot)
 	var data elAddMyReserveResponse
 	if err := postEncrypted(client, addMyReserveURL, payload, reservePageURL, &data); err != nil {
-		return PensionReserveOutcome{}, err
+		return 0, err
 	}
 
 	targetRound := ri.nextRound
@@ -320,7 +298,7 @@ func submitReservation(client *httpclient.Client, ri roundInfo, deposit int, col
 				{Key: detailTargetRound, Value: fmt.Sprintf("%d회", targetRound)},
 			},
 		})
-		return createFailure(data.ResultMsg, data.ResultCode, targetRound, true), nil
+		return 0, nil
 	}
 
 	collector.Add(notify.Payload{
@@ -334,52 +312,35 @@ func submitReservation(client *httpclient.Client, ri roundInfo, deposit int, col
 		},
 	})
 
-	return PensionReserveOutcome{
-		Status:           "success",
-		Success:          true,
-		Skipped:          false,
-		TargetRound:      targetRound,
-		HasTargetRound:   true,
-		TotalAmount:      constants.PensionReserveCost,
-		TicketCount:      ticketCount,
-		Message:          data.ResultMsg,
-		ReserveOrderNo:   data.ReserveOrderNo,
-		ReserveOrderDate: data.ReserveOrderDate,
-	}, nil
+	return constants.PensionReserveCost, nil
 }
 
-// reservePensionNextWeek reserves next week's pension 720+ ticket. It never
-// returns an error; failures are reported via the outcome and a notification.
-func reservePensionNextWeek(client *httpclient.Client, collector *notify.Collector) PensionReserveOutcome {
-	var targetRound int
-	var hasTarget bool
+// reservePensionNextWeek reserves next week's pension 720+ ticket and returns
+// the KRW spent in this run: 0 on failure and when the round was already
+// reserved. It never returns an error; every result is reported via a
+// notification.
+func reservePensionNextWeek(client *httpclient.Client, collector *notify.Collector) int {
+	var targetRound int // 0 until the round is known
 
-	outcome, err := func() (PensionReserveOutcome, error) {
+	spent, err := func() (int, error) {
 		if err := bootstrapElSession(client); err != nil {
-			return PensionReserveOutcome{}, err
+			return 0, err
 		}
 
 		ri, err := fetchRoundRemainTime(client)
 		if err != nil {
-			return PensionReserveOutcome{}, err
+			return 0, err
 		}
 		targetRound = ri.nextRound
-		hasTarget = true
 
-		deposit, fail, err := verifyDeposit(client, targetRound, collector)
-		if err != nil {
-			return PensionReserveOutcome{}, err
-		}
-		if fail != nil {
-			return *fail, nil
+		deposit, ok, err := verifyDeposit(client, targetRound, collector)
+		if err != nil || !ok {
+			return 0, err
 		}
 
-		dup, err := checkForDuplicates(client, ri, deposit, collector)
-		if err != nil {
-			return PensionReserveOutcome{}, err
-		}
-		if dup != nil {
-			return *dup, nil
+		ok, err = checkForDuplicates(client, ri, deposit, collector)
+		if err != nil || !ok {
+			return 0, err
 		}
 
 		return submitReservation(client, ri, deposit, collector)
@@ -391,7 +352,7 @@ func reservePensionNextWeek(client *httpclient.Client, collector *notify.Collect
 			code = "PENSION_UNEXPECTED_ERROR"
 		}
 		details := []notify.KV{{Key: detailErrCode, Value: code}}
-		if hasTarget {
+		if targetRound > 0 {
 			details = append(details, notify.KV{Key: detailTargetRound, Value: fmt.Sprintf("%d회", targetRound)})
 		}
 		collector.Add(notify.Payload{
@@ -400,8 +361,6 @@ func reservePensionNextWeek(client *httpclient.Client, collector *notify.Collect
 			Message: "연금복권 예약 중 오류가 발생했습니다: " + err.Error(),
 			Details: details,
 		})
-		return createFailure(err.Error(), code, targetRound, hasTarget)
 	}
-
-	return outcome
+	return spent
 }
