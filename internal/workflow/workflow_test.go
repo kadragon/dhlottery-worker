@@ -177,12 +177,13 @@ func settlementDetail(p notify.Payload, key string) string {
 	return ""
 }
 
-// A skipped (duplicate) pension reserve still reports TotalAmount=5000, but no
-// money was spent this run, so it must not be counted in 이번 주 구매.
+// A skipped (duplicate) pension reserve reports Success with TotalAmount=5000
+// (see checkForDuplicates), but no money was spent this run, so it must not be
+// counted in 이번 주 구매.
 func TestRunWorkflowSkippedPensionNotCounted(t *testing.T) {
 	cap := installSend(t, true)
 	f := newFake()
-	f.reserveOut = dhlottery.PensionReserveOutcome{Skipped: true, TotalAmount: 5000}
+	f.reserveOut = dhlottery.PensionReserveOutcome{Status: "skipped", Success: true, Skipped: true, TotalAmount: 5000}
 	f.buyOutcome = dhlottery.PurchaseOutcome{Success: true, TotalAmount: 5000}
 
 	RunWorkflow(time.Now(), f)

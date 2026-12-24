@@ -66,14 +66,14 @@ func RunWorkflow(now time.Time, client Client) bool {
 			canPurchase = false
 		}
 
-		// Count only amounts actually spent this run: a skipped (duplicate)
-		// pension reserve and a failed purchase still carry a non-zero
-		// TotalAmount in their outcome, so gate on Success.
+		// Count only amounts actually spent this run: a failed purchase and a
+		// skipped (duplicate) pension reserve still carry a non-zero
+		// TotalAmount, and the skipped reserve also reports Success.
 		var weeklyPurchase int
 		if canPurchase {
 			pension := client.ReservePensionNextWeek()
 			purchase := client.Buy(now)
-			if pension.Success {
+			if pension.Success && !pension.Skipped {
 				weeklyPurchase += pension.TotalAmount
 			}
 			if purchase.Success {
