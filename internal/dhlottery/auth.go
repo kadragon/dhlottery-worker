@@ -45,6 +45,19 @@ var (
 	redirectWord = "loginSuccess.do"
 )
 
+// siteJSONHeaders returns the headers of a www.dhlottery.co.kr JSON request, as
+// the site's own scripts send them from the referer page.
+func siteJSONHeaders(referer string) map[string]string {
+	return map[string]string{
+		"Accept":                       "application/json, text/javascript, */*; q=0.01",
+		constants.HeaderContentType:    "application/json;charset=UTF-8",
+		constants.HeaderUserAgent:      constants.UserAgent,
+		constants.HeaderXRequestedWith: constants.HeaderXRequestedWithValue,
+		constants.HeaderReferer:        referer,
+		"ajax":                         "true",
+	}
+}
+
 // fetchWithRedirects follows 3xx redirects manually (the client uses manual
 // redirect mode) up to maxRedirects, returning the 200 response.
 func fetchWithRedirects(client *httpclient.Client, rawURL string, opts httpclient.RequestOptions, context, errorCode string) (*httpclient.Response, error) {
@@ -132,15 +145,8 @@ func initSession(client *httpclient.Client) error {
 
 func fetchRsaKey(client *httpclient.Client) (modulus, exponent string, err error) {
 	resp, err := fetchWithRedirects(client, rsaModulusURL, httpclient.RequestOptions{
-		Method: http.MethodGet,
-		Headers: map[string]string{
-			constants.HeaderAccept:         constants.AcceptJSON,
-			constants.HeaderContentType:    constants.ContentTypeJSON,
-			constants.HeaderUserAgent:      constants.UserAgent,
-			constants.HeaderXRequestedWith: constants.HeaderXRequestedWithValue,
-			constants.HeaderReferer:        loginPageURL,
-			constants.HeaderAjax:           constants.HeaderAjaxValue,
-		},
+		Method:  http.MethodGet,
+		Headers: siteJSONHeaders(loginPageURL),
 	}, "RSA key fetch", "AUTH_RSA_KEY_ERROR")
 	if err != nil {
 		return "", "", dherr.WrapAuth(err, "RSA key fetch")
@@ -280,16 +286,9 @@ func completePasswordExpiryLogin(client *httpclient.Client, expiryURL string) er
 	// status-aware error instead of an opaque JSON-decode failure, matching the
 	// sibling calls in this file.
 	resp, err := fetchWithRedirects(client, nxtChngURL, httpclient.RequestOptions{
-		Method: http.MethodPost,
-		Headers: map[string]string{
-			constants.HeaderAccept:         constants.AcceptJSON,
-			constants.HeaderContentType:    constants.ContentTypeJSON,
-			constants.HeaderUserAgent:      constants.UserAgent,
-			constants.HeaderXRequestedWith: constants.HeaderXRequestedWithValue,
-			constants.HeaderReferer:        expiryURL,
-			constants.HeaderAjax:           constants.HeaderAjaxValue,
-		},
-		Body: "{}",
+		Method:  http.MethodPost,
+		Headers: siteJSONHeaders(expiryURL),
+		Body:    "{}",
 	}, "Password change deferral", "AUTH_PASSWORD_EXPIRY_ERROR")
 	if err != nil {
 		return dherr.WrapAuth(err, "Password change deferral")

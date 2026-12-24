@@ -32,14 +32,7 @@ func requestLedgerPage(client *httpclient.Client, strDt, endDt string, page, per
 	q.Set("pageNum", strconv.Itoa(page))
 	q.Set("recordCountPerPage", strconv.Itoa(perPage))
 	return client.Fetch(winningLedgerURL+"?"+q.Encode(), httpclient.RequestOptions{
-		Headers: map[string]string{
-			constants.HeaderUserAgent:      constants.UserAgent,
-			"Accept":                       "application/json, text/javascript, */*; q=0.01",
-			constants.HeaderContentType:    "application/json;charset=UTF-8",
-			constants.HeaderXRequestedWith: constants.HeaderXRequestedWithValue,
-			"ajax":                         "true",
-			constants.HeaderReferer:        "https://www.dhlottery.co.kr/mypage/mylotteryledger",
-		},
+		Headers: siteJSONHeaders("https://www.dhlottery.co.kr/mypage/mylotteryledger"),
 	})
 }
 

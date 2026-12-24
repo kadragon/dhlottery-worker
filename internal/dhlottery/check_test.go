@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kadragon/dhlottery-worker/internal/constants"
 	"github.com/kadragon/dhlottery-worker/internal/datekst"
 	"github.com/kadragon/dhlottery-worker/internal/httpclient"
 	"github.com/kadragon/dhlottery-worker/internal/logger"
@@ -99,18 +98,7 @@ func assertLedgerRequest(t *testing.T, req testutil.RecordedRequest) {
 			t.Errorf("expected one empty %s filter in %s", key, req.URL)
 		}
 	}
-	for key, want := range map[string]string{
-		"User-Agent":       constants.UserAgent,
-		"Accept":           "application/json, text/javascript, */*; q=0.01",
-		"Content-Type":     "application/json;charset=UTF-8",
-		"X-Requested-With": "XMLHttpRequest",
-		"ajax":             "true",
-		"Referer":          "https://www.dhlottery.co.kr/mypage/mylotteryledger",
-	} {
-		if got := req.Header.Get(key); got != want {
-			t.Errorf("%s = %q, want %q", key, got, want)
-		}
-	}
+	assertSiteJSONHeaders(t, req, "https://www.dhlottery.co.kr/mypage/mylotteryledger")
 }
 
 func TestCheckWinningURLParams(t *testing.T) {

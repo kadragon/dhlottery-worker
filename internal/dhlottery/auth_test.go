@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kadragon/dhlottery-worker/internal/constants"
 	"github.com/kadragon/dhlottery-worker/internal/dherr"
 	"github.com/kadragon/dhlottery-worker/internal/httpclient"
 	"github.com/kadragon/dhlottery-worker/internal/testutil"
@@ -41,6 +42,24 @@ func authClient(t *testing.T, handler func(int, testutil.RecordedRequest) (testu
 	return httpclient.NewWithDoer(stub), stub
 }
 
+// assertSiteJSONHeaders checks the headers www.dhlottery.co.kr JSON endpoints
+// expect, sent from the given page.
+func assertSiteJSONHeaders(t *testing.T, req testutil.RecordedRequest, referer string) {
+	t.Helper()
+	for key, want := range map[string]string{
+		"User-Agent":       constants.UserAgent,
+		"Accept":           "application/json, text/javascript, */*; q=0.01",
+		"Content-Type":     "application/json;charset=UTF-8",
+		"X-Requested-With": "XMLHttpRequest",
+		"ajax":             "true",
+		"Referer":          referer,
+	} {
+		if got := req.Header.Get(key); got != want {
+			t.Errorf("%s: %s = %q, want %q", req.URL, key, got, want)
+		}
+	}
+}
+
 func TestLoginSuccess(t *testing.T) {
 	client, stub := authClient(t, testutil.Sequence(sessionResp(), rsaResp(), loginSuccessResp()))
 	if err := login(client); err != nil {
@@ -55,6 +74,7 @@ func TestLoginSuccess(t *testing.T) {
 	if stub.Requests[1].URL != rsaModulusURL {
 		t.Errorf("req[1] = %s, want %s", stub.Requests[1].URL, rsaModulusURL)
 	}
+	assertSiteJSONHeaders(t, stub.Requests[1], loginPageURL)
 	if stub.Requests[2].URL != loginURL || stub.Requests[2].Method != http.MethodPost {
 		t.Errorf("req[2] = %s %s", stub.Requests[2].Method, stub.Requests[2].URL)
 	}
@@ -142,6 +162,7 @@ func TestLoginPasswordExpiryDeferSuccess(t *testing.T) {
 	if stub.Requests[4].URL != nxtChngURL || stub.Requests[4].Method != http.MethodPost {
 		t.Errorf("req[4] = %s %s, want POST %s", stub.Requests[4].Method, stub.Requests[4].URL, nxtChngURL)
 	}
+	assertSiteJSONHeaders(t, stub.Requests[4], "https://www.dhlottery.co.kr/mbrsrvc/ExpryPswdNoti")
 	if !strings.Contains(stub.Requests[5].URL, "loginSuccess.do") {
 		t.Errorf("req[5] = %s, want loginSuccess.do", stub.Requests[5].URL)
 	}
