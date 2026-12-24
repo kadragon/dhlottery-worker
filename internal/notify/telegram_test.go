@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -135,6 +136,37 @@ func TestNetworkErrorRetriesThenFails(t *testing.T) {
 	}
 	if !strings.Contains(errBuf.String(), "telegram_combined_send_failed") {
 		t.Errorf("expected failure log, got %q", errBuf.String())
+	}
+}
+
+// Send errors reach the log, so they must not carry the request URL. The cause
+// must survive.
+func TestSendErrorOmitsRequestURL(t *testing.T) {
+	const token = "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11"
+	for name, tc := range map[string]struct{ token, cause string }{
+		"transport error":     {token, "dial tcp: timeout"},
+		"request build error": {token + "\x7f", "invalid control character"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var logged bytes.Buffer
+			logger.SetWriters(&logged, &logged)
+			t.Cleanup(func() { logger.SetWriters(os.Stdout, os.Stderr) })
+			installDoer(t, func(_ int, req testutil.RecordedRequest) (testutil.StubResponse, error) {
+				// A real *http.Client wraps transport failures this way.
+				return testutil.StubResponse{}, &url.Error{Op: "Post", URL: req.URL, Err: errors.New("dial tcp: timeout")}
+			})
+			t.Setenv("TELEGRAM_BOT_TOKEN", tc.token)
+
+			if SendCombinedNotification([]Payload{{Type: Success, Title: "T", Message: "M"}}) {
+				t.Error("expected false when the send fails")
+			}
+			if got := logged.String(); strings.Contains(got, token) || strings.Contains(got, "api.telegram.org") {
+				t.Error("log carries the request URL")
+			}
+			if !strings.Contains(logged.String(), tc.cause) {
+				t.Errorf("log lost the cause %q", tc.cause)
+			}
+		})
 	}
 }
 

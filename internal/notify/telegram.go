@@ -104,10 +104,11 @@ func sendOnce(text string) (*http.Response, error) {
 	}
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "https://api.telegram.org/bot"+botToken+"/sendMessage", bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, httpclient.StripURL(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	return doer.Do(req)
+	resp, err := doer.Do(req)
+	return resp, httpclient.StripURL(err)
 }
 
 // sendTelegramMessage posts text to the Telegram API, retrying transient

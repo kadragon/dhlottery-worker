@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strconv"
 	"time"
 
@@ -159,7 +158,7 @@ func request(method, token, id string, body []byte) (*http.Response, error) {
 	}
 	req, err := http.NewRequestWithContext(context.Background(), method, gistsURL+id, reader)
 	if err != nil {
-		return nil, err
+		return nil, httpclient.StripURL(err)
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/vnd.github+json")
@@ -169,17 +168,7 @@ func request(method, token, id string, body []byte) (*http.Response, error) {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := doer.Do(req)
-	return resp, redact(err)
-}
-
-// redact strips the request URL (which embeds the secret gist ID) from a
-// transport error before it can reach the logs.
-func redact(err error) error {
-	var uerr *url.Error
-	if errors.As(err, &uerr) {
-		return fmt.Errorf("%s gist: %w", uerr.Op, uerr.Err)
-	}
-	return err
+	return resp, httpclient.StripURL(err) // the URL embeds the secret gist ID
 }
 
 func loadFailed(err error) {

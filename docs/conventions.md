@@ -32,7 +32,7 @@ Three shapes are in use. Pick the one that matches the orchestrator's treatment 
 
 - All logging uses `internal/logger` (JSON lines). Never call `fmt.Println`/`log.Print` for production logging.
 - Debug logs are gated by `DEBUG=true`. Log at the site of the event with enough structured context to diagnose without a debugger.
-- Never log secrets or cookie values (see the cookie-overwrite warning, which logs the name only).
+- Never log secrets or cookie values (see the cookie-overwrite warning, which logs the name only). Pass request errors through `httpclient.StripURL` when the URL embeds a credential or secret ID.
 
 ## Package Structure
 
