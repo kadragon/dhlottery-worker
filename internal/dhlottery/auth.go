@@ -235,11 +235,7 @@ func login(client *httpclient.Client) error {
 		return nil
 	}
 
-	body, err := resp.Text("utf-8")
-	if err != nil {
-		return dherr.WrapAuth(err, "Login")
-	}
-
+	body := resp.Text()
 	if strings.Contains(body, "isLoggedIn = true") {
 		return nil
 	}

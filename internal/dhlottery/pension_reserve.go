@@ -207,7 +207,7 @@ func verifyDeposit(client *httpclient.Client, targetRound int, collector *notify
 	}
 
 	if depositData.ResultCode != "100" {
-		notify.Notify(notify.Payload{
+		collector.Add(notify.Payload{
 			Type:    notify.Error,
 			Title:   titlePensionFail,
 			Message: "연금복권 예치금 조회에 실패했습니다: " + depositData.ResultMsg,
@@ -215,24 +215,24 @@ func verifyDeposit(client *httpclient.Client, targetRound int, collector *notify
 				{Key: detailErrCode, Value: depositData.ResultCode},
 				{Key: detailTargetRound, Value: fmt.Sprintf("%d회", targetRound)},
 			},
-		}, collector)
+		})
 		f := createFailure(depositData.ResultMsg, depositData.ResultCode, targetRound, true)
 		return 0, &f, nil
 	}
 
 	deposit, err := strconv.Atoi(depositData.Deposit)
 	if err != nil {
-		notify.Notify(notify.Payload{
+		collector.Add(notify.Payload{
 			Type:    notify.Error,
 			Title:   titlePensionFail,
 			Message: "연금복권 예치금 값을 파싱하지 못했습니다.",
-		}, collector)
+		})
 		f := createFailure("Invalid deposit value from EL API", "PENSION_INVALID_DEPOSIT", 0, false)
 		return 0, &f, nil
 	}
 
 	if deposit < constants.PensionReserveCost {
-		notify.Notify(notify.Payload{
+		collector.Add(notify.Payload{
 			Type:    notify.Warning,
 			Title:   titlePensionSkip,
 			Message: "연금복권 예약에 필요한 예치금이 부족하여 예약을 건너뜁니다.",
@@ -241,7 +241,7 @@ func verifyDeposit(client *httpclient.Client, targetRound int, collector *notify
 				{Key: "필요금액", Value: format.KoreanNumber(constants.PensionReserveCost) + "원"},
 				{Key: "보유예치금", Value: format.KoreanNumber(deposit) + "원"},
 			},
-		}, collector)
+		})
 		f := createFailure("Insufficient balance for pension reserve", "PENSION_INSUFFICIENT_DEPOSIT", targetRound, true)
 		return 0, &f, nil
 	}
@@ -257,7 +257,7 @@ func checkForDuplicates(client *httpclient.Client, ri roundInfo, deposit int, co
 	}
 
 	if dupData.ResultCode != "100" {
-		notify.Notify(notify.Payload{
+		collector.Add(notify.Payload{
 			Type:    notify.Error,
 			Title:   titlePensionFail,
 			Message: "연금복권 중복 예약 확인에 실패했습니다: " + dupData.ResultMsg,
@@ -265,7 +265,7 @@ func checkForDuplicates(client *httpclient.Client, ri roundInfo, deposit int, co
 				{Key: detailErrCode, Value: dupData.ResultCode},
 				{Key: detailTargetRound, Value: fmt.Sprintf("%d회", ri.nextRound)},
 			},
-		}, collector)
+		})
 		f := createFailure(dupData.ResultMsg, dupData.ResultCode, ri.nextRound, true)
 		return &f, nil
 	}
@@ -278,12 +278,12 @@ func checkForDuplicates(client *httpclient.Client, ri roundInfo, deposit int, co
 	}
 
 	if len(duplicates) > 0 {
-		notify.Notify(notify.Payload{
+		collector.Add(notify.Payload{
 			Type:    notify.Warning,
 			Title:   titlePensionSkip,
 			Message: fmt.Sprintf("대상 회차(%d회)가 이미 예약되어 예약을 건너뜁니다.", ri.nextRound),
 			Details: []notify.KV{{Key: "중복회차", Value: strings.Join(duplicates, ", ")}},
-		}, collector)
+		})
 		skipped := PensionReserveOutcome{
 			Status:          "skipped",
 			Success:         true,
@@ -311,7 +311,7 @@ func submitReservation(client *httpclient.Client, ri roundInfo, deposit int, col
 	targetRound := ri.nextRound
 
 	if data.ResultCode != "100" {
-		notify.Notify(notify.Payload{
+		collector.Add(notify.Payload{
 			Type:    notify.Error,
 			Title:   titlePensionFail,
 			Message: "연금복권 예약 요청에 실패했습니다: " + data.ResultMsg,
@@ -319,11 +319,11 @@ func submitReservation(client *httpclient.Client, ri roundInfo, deposit int, col
 				{Key: detailErrCode, Value: data.ResultCode},
 				{Key: detailTargetRound, Value: fmt.Sprintf("%d회", targetRound)},
 			},
-		}, collector)
+		})
 		return createFailure(data.ResultMsg, data.ResultCode, targetRound, true), nil
 	}
 
-	notify.Notify(notify.Payload{
+	collector.Add(notify.Payload{
 		Type:    notify.Success,
 		Title:   "연금복권 예약 완료",
 		Message: fmt.Sprintf("%d회 연금복권 예약을 완료했습니다.", targetRound),
@@ -332,7 +332,7 @@ func submitReservation(client *httpclient.Client, ri roundInfo, deposit int, col
 			{Key: "예약금액", Value: format.KoreanNumber(constants.PensionReserveCost) + "원"},
 			{Key: "예약번호", Value: data.ReserveOrderNo},
 		},
-	}, collector)
+	})
 
 	return PensionReserveOutcome{
 		Status:           "success",
@@ -394,12 +394,12 @@ func reservePensionNextWeek(client *httpclient.Client, collector *notify.Collect
 		if hasTarget {
 			details = append(details, notify.KV{Key: detailTargetRound, Value: fmt.Sprintf("%d회", targetRound)})
 		}
-		notify.Notify(notify.Payload{
+		collector.Add(notify.Payload{
 			Type:    notify.Error,
 			Title:   titlePensionFail,
 			Message: "연금복권 예약 중 오류가 발생했습니다: " + err.Error(),
 			Details: details,
-		}, collector)
+		})
 		return createFailure(err.Error(), code, targetRound, hasTarget)
 	}
 

@@ -53,10 +53,10 @@ func preparePurchase(client *httpclient.Client) (PurchaseReadyResponse, error) {
 	return ready, nil
 }
 
-func executePurchase(client *httpclient.Client, ready PurchaseReadyResponse, roundNumber int) (purchaseResult, error) {
+func executePurchase(client *httpclient.Client, ready PurchaseReadyResponse, roundNumber int, now time.Time) (purchaseResult, error) {
 	var result purchaseResult
 
-	drawDate := datekst.NextSaturdayKst(time.Now())
+	drawDate := datekst.NextSaturdayKst(now)
 	payLimitDate := datekst.AddYearsAndDays(drawDate, 1, 1)
 
 	games := make([]gameSelection, 0, constants.GamesPerPurchase)
@@ -104,9 +104,10 @@ func formatDateWithSlashes(date string) string {
 	return strings.ReplaceAll(date, "-", "/")
 }
 
-// purchaseLottery buys 5 auto-pick games. It never returns an error; failures
-// are reported via the returned outcome and a notification.
-func purchaseLottery(client *httpclient.Client, collector *notify.Collector) PurchaseOutcome {
+// purchaseLottery buys 5 auto-pick games for the first draw on or after now. It
+// never returns an error; failures are reported via the returned outcome and a
+// notification.
+func purchaseLottery(client *httpclient.Client, now time.Time, collector *notify.Collector) PurchaseOutcome {
 	info, err := getAccountInfo(client)
 	if err != nil {
 		return purchaseFailure(err.Error(), collector)
@@ -118,13 +119,13 @@ func purchaseLottery(client *httpclient.Client, collector *notify.Collector) Pur
 		return purchaseFailure(err.Error(), collector)
 	}
 
-	result, err := executePurchase(client, ready, roundNumber)
+	result, err := executePurchase(client, ready, roundNumber, now)
 	if err != nil {
 		return purchaseFailure(err.Error(), collector)
 	}
 
 	if result.Result.ResultCode == constants.PurchaseSuccessCode {
-		notify.Notify(notify.Payload{
+		collector.Add(notify.Payload{
 			Type:    notify.Success,
 			Title:   "로또 구매 완료",
 			Message: fmt.Sprintf("%d회 로또 구매를 완료했습니다.", roundNumber),
@@ -133,24 +134,24 @@ func purchaseLottery(client *httpclient.Client, collector *notify.Collector) Pur
 				{Key: "결제금액", Value: format.KoreanNumber(constants.TotalPurchaseCost) + "원"},
 				{Key: "잔액", Value: format.Currency(info.Balance - constants.TotalPurchaseCost)},
 			},
-		}, collector)
+		})
 
 		return PurchaseOutcome{
 			Success:      true,
 			RoundNumber:  roundNumber,
 			GameCount:    constants.GamesPerPurchase,
 			TotalAmount:  constants.TotalPurchaseCost,
-			PurchaseDate: time.Now().UTC().Format(time.RFC3339),
+			PurchaseDate: now.UTC().Format(time.RFC3339),
 			Message:      result.Result.ResultMsg,
 		}
 	}
 
-	notify.Notify(notify.Payload{
+	collector.Add(notify.Payload{
 		Type:    notify.Error,
 		Title:   titleBuyFail,
 		Message: result.Result.ResultMsg,
 		Details: []notify.KV{{Key: detailErrCode, Value: result.Result.ResultCode}},
-	}, collector)
+	})
 
 	return PurchaseOutcome{
 		Success: false,
@@ -160,10 +161,10 @@ func purchaseLottery(client *httpclient.Client, collector *notify.Collector) Pur
 }
 
 func purchaseFailure(message string, collector *notify.Collector) PurchaseOutcome {
-	notify.Notify(notify.Payload{
+	collector.Add(notify.Payload{
 		Type:    notify.Error,
 		Title:   titleBuyFail,
 		Message: "구매 중 오류가 발생했습니다: " + message,
-	}, collector)
+	})
 	return PurchaseOutcome{Success: false, Error: message}
 }

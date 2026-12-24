@@ -51,7 +51,7 @@ func TestClientCheckDeposit(t *testing.T) {
 
 func TestClientBuy(t *testing.T) {
 	c := facadeClient(buyHandler(readyOK, execBuySuccess, nil, nil))
-	if out := c.Buy(); !out.Success {
+	if out := c.Buy(buyNow(t)); !out.Success {
 		t.Errorf("Buy = %+v", out)
 	}
 }

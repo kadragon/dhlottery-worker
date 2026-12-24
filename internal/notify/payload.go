@@ -1,5 +1,5 @@
-// Package notify formats and delivers notifications, optionally batching them
-// through a Collector for a single combined send at the end of a workflow.
+// Package notify batches notifications in a Collector and delivers them as a
+// single combined send at the end of a workflow.
 package notify
 
 // Type is a notification severity.

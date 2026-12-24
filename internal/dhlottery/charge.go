@@ -55,7 +55,7 @@ func checkDeposit(client *httpclient.Client, requiredAmount int, collector *noti
 	})
 
 	if !initializeChargePage(client) {
-		notify.Notify(notify.Payload{
+		collector.Add(notify.Payload{
 			Type:    notify.Error,
 			Title:   "충전 초기화 실패",
 			Message: "충전 페이지 초기화에 실패했습니다. 수동으로 입금해주세요.",
@@ -63,11 +63,11 @@ func checkDeposit(client *httpclient.Client, requiredAmount int, collector *noti
 				{Key: "currentBalance", Value: format.Currency(info.Balance)},
 				{Key: "minimumRequired", Value: format.Currency(requiredAmount)},
 			},
-		}, collector)
+		})
 		return false, nil
 	}
 
-	notify.Notify(notify.Payload{
+	collector.Add(notify.Payload{
 		Type:    notify.Warning,
 		Title:   "예치금 부족",
 		Message: "잔액이 부족하여 로또 구매를 진행할 수 없습니다. 입금 후 다음 스케줄에서 재시도됩니다.",
@@ -76,6 +76,6 @@ func checkDeposit(client *httpclient.Client, requiredAmount int, collector *noti
 			{Key: "minimumRequired", Value: format.Currency(requiredAmount)},
 			{Key: "chargeAmount", Value: format.Currency(constants.ChargeAmount)},
 		},
-	}, collector)
+	})
 	return false, nil
 }

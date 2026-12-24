@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/kadragon/dhlottery-worker/internal/logger"
-	"golang.org/x/text/encoding/korean"
 )
 
 // Doer performs an HTTP request. *http.Client satisfies it; tests inject fakes.
@@ -40,22 +39,14 @@ func TransientStatus(code int) bool {
 
 // Response is a buffered HTTP response with decoding helpers.
 type Response struct {
-	Status     int
-	StatusText string
-	Header     http.Header
-	body       []byte
+	Status int
+	Header http.Header
+	body   []byte
 }
 
-// Text decodes the body. encoding may be "utf-8" (default) or "euc-kr".
-func (r *Response) Text(encoding string) (string, error) {
-	if encoding == "euc-kr" {
-		decoded, err := korean.EUCKR.NewDecoder().Bytes(r.body)
-		if err != nil {
-			return "", err
-		}
-		return string(decoded), nil
-	}
-	return string(r.body), nil
+// Text returns the UTF-8 body.
+func (r *Response) Text() string {
+	return string(r.body)
 }
 
 // JSON unmarshals the UTF-8 body into v.
@@ -103,12 +94,6 @@ func (c *Client) CookieHeader() string {
 		parts = append(parts, name+"="+c.cookies[name])
 	}
 	return strings.Join(parts, "; ")
-}
-
-// ClearCookies removes all stored cookies.
-func (c *Client) ClearCookies() {
-	c.order = nil
-	c.cookies = map[string]string{}
 }
 
 func (c *Client) store(name, value string) {
@@ -170,10 +155,9 @@ func (c *Client) Fetch(rawURL string, opts RequestOptions) (*Response, error) {
 	}
 
 	return &Response{
-		Status:     resp.StatusCode,
-		StatusText: resp.Status,
-		Header:     resp.Header,
-		body:       raw,
+		Status: resp.StatusCode,
+		Header: resp.Header,
+		body:   raw,
 	}, nil
 }
 

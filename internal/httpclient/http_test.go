@@ -151,32 +151,6 @@ func TestNoWarnSameValue(t *testing.T) {
 	}
 }
 
-func TestClearCookies(t *testing.T) {
-	client, _ := newClient(testutil.Sequence(setCookieResp("session=xyz; Path=/")))
-	client.Fetch("https://example.com", httpclient.RequestOptions{})
-	client.ClearCookies()
-	if client.CookieHeader() != "" {
-		t.Errorf("expected cookies cleared, got %q", client.CookieHeader())
-	}
-}
-
-func TestResponseTextEUCKR(t *testing.T) {
-	// EUC-KR bytes for "당첨" (0xB4 0xE7 0xC3 0xB7).
-	body := string([]byte{0xB4, 0xE7, 0xC3, 0xB7})
-	client, _ := newClient(testutil.Sequence(testutil.StubResponse{Status: 200, Body: body}))
-	resp, err := client.Fetch("https://example.com", httpclient.RequestOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	text, err := resp.Text("euc-kr")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if text != "당첨" {
-		t.Errorf("euc-kr decode = %q, want 당첨", text)
-	}
-}
-
 func TestTransientStatus(t *testing.T) {
 	for _, code := range []int{408, 425, 429, 500, 502, 503, 504} {
 		if !httpclient.TransientStatus(code) {

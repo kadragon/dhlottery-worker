@@ -19,6 +19,7 @@ type fakeClient struct {
 	depositErr   error
 	collector    *notify.Collector
 	depositArg   int
+	buyNow       time.Time
 	buyOutcome   dhlottery.PurchaseOutcome
 	reserveOut   dhlottery.PensionReserveOutcome
 	wins         []dhlottery.WinningResult
@@ -59,8 +60,9 @@ func (f *fakeClient) ReservePensionNextWeek() dhlottery.PensionReserveOutcome {
 	f.reserve++
 	return f.reserveOut
 }
-func (f *fakeClient) Buy() dhlottery.PurchaseOutcome {
+func (f *fakeClient) Buy(now time.Time) dhlottery.PurchaseOutcome {
 	f.buy++
+	f.buyNow = now
 	return f.buyOutcome
 }
 func (f *fakeClient) CheckWinning(time.Time) []dhlottery.WinningResult {
@@ -102,8 +104,12 @@ func TestRunWorkflowComplete(t *testing.T) {
 	cap := installSend(t, true)
 	f := newFake()
 
-	if !RunWorkflow(time.Now(), f) {
+	now := time.Now()
+	if !RunWorkflow(now, f) {
 		t.Error("expected true")
+	}
+	if !f.buyNow.Equal(now) {
+		t.Errorf("Buy now = %v, want the run's %v", f.buyNow, now)
 	}
 	if f.login != 1 || f.checkDeposit != 1 || f.reserve != 1 || f.buy != 1 || f.checkWinning != 1 {
 		t.Errorf("calls = %+v", f)

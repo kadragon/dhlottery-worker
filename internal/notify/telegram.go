@@ -15,18 +15,17 @@ import (
 	"github.com/kadragon/dhlottery-worker/internal/logger"
 )
 
-type httpDoer interface {
-	Do(req *http.Request) (*http.Response, error)
-}
-
 // Injectable seams (overridden in tests).
 var (
-	doer    httpDoer = &http.Client{Timeout: 30 * time.Second}
-	sleepFn          = time.Sleep
+	doer    httpclient.Doer = &http.Client{Timeout: 30 * time.Second}
+	sleepFn                 = time.Sleep
 )
 
 // Delay between attempts; len(retryDelays)+1 = total attempts.
 var retryDelays = []time.Duration{500 * time.Millisecond, 1500 * time.Millisecond}
+
+// failureEvent is the log event of a send that failed for good.
+const failureEvent = "telegram_combined_send_failed"
 
 var (
 	mdSpecialRe = regexp.MustCompile("[_*`\\[]")
@@ -114,7 +113,7 @@ func sendOnce(text string) (*http.Response, error) {
 // sendTelegramMessage posts text to the Telegram API, retrying transient
 // failures. Returns true on success, false after exhausting retries or on a
 // permanent error.
-func sendTelegramMessage(text, failureEvent string) bool {
+func sendTelegramMessage(text string) bool {
 	maxAttempts := len(retryDelays) + 1
 	sent := false
 
@@ -171,7 +170,7 @@ func SendCombinedNotification(payloads []Payload) bool {
 	if len(payloads) == 0 {
 		return true
 	}
-	return sendTelegramMessage(FormatCombined(payloads), "telegram_combined_send_failed")
+	return sendTelegramMessage(FormatCombined(payloads))
 }
 
 // FormatCombined renders payloads as the single combined message text,
@@ -182,9 +181,4 @@ func FormatCombined(payloads []Payload) string {
 		parts[i] = formatMessage(p)
 	}
 	return strings.Join(parts, "\n\n---\n\n")
-}
-
-// SendNotification sends a single notification. Returns false on failure.
-func SendNotification(payload Payload) bool {
-	return sendTelegramMessage(formatMessage(payload), "telegram_send_failed")
 }
