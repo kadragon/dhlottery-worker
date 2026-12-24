@@ -228,6 +228,34 @@ func TestCheckWinningFailures(t *testing.T) {
 	}
 }
 
+// Rows alongside (or after) a zero or missing data.total mean the total is
+// unusable for paging, so the check fails instead of reporting a partial amount.
+func TestCheckWinningZeroTotalWithRowsFails(t *testing.T) {
+	const row = `{"epsdRflDt":"2025-12-10","ltWnAmt":5000}`
+	page1 := testutil.JSON(`{"data":{"total":2,"list":[` + row + `]}}`)
+	for name, responses := range map[string][]testutil.StubResponse{
+		"total zero":                {testutil.JSON(`{"data":{"total":0,"list":[` + row + `]}}`)},
+		"total missing":             {testutil.JSON(`{"data":{"list":[` + row + `]}}`)},
+		"total zero on later page":  {page1, testutil.JSON(`{"data":{"total":0,"list":[` + row + `]}}`)},
+		"total zero, no later rows": {page1, testutil.JSON(`{"data":{"total":0,"list":[]}}`)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := captureLogs(t)
+			stub := &testutil.StubDoer{Handler: testutil.Sequence(responses...)}
+			results, ok := checkWinning(httpclient.NewWithDoer(stub), parseTime(t, "2025-12-15T10:00:00+09:00"))
+			if ok || len(results) != 0 {
+				t.Errorf("expected a failed check, got %+v, ok=%v", results, ok)
+			}
+			if len(stub.Requests) != len(responses) {
+				t.Errorf("requests = %d, want %d", len(stub.Requests), len(responses))
+			}
+			if logEvents(t, logs)["ledger_total_anomaly"] != "error" {
+				t.Errorf("missing ledger_total_anomaly error; logs: %s", logs.String())
+			}
+		})
+	}
+}
+
 func TestCheckWinningRetriesTransientFailure(t *testing.T) {
 	slept := noLedgerSleep(t)
 	stub := &testutil.StubDoer{Handler: testutil.Sequence(

@@ -95,9 +95,10 @@ func compactYmd(date string) string { return strings.ReplaceAll(date, "-", "") }
 func dashYmd(date string) string { return datekst.AddDaysToYmd(date, 0) }
 
 // checkWinning returns wins drawn in the previous KST week (lotto and
-// pension). ok=false means the check failed (fetch, parse or paging), which is
-// not the same as a week without wins. Non-fatal by design: the caller shows
-// either in the weekly settlement, so this function does not push payloads.
+// pension). ok=false means the check failed (fetch, parse, paging, or a
+// data.total that contradicts the rows), which is not the same as a week
+// without wins. Non-fatal by design: the caller shows either in the weekly
+// settlement, so this function does not push payloads.
 func checkWinning(client *httpclient.Client, now time.Time) (wins []WinningResult, ok bool) {
 	const perPage = 50
 	r := datekst.CalculatePreviousWeekRange(now)
@@ -113,6 +114,10 @@ func checkWinning(client *httpclient.Client, now time.Time) (wins []WinningResul
 			return nil, false
 		}
 		rows := data.Data.List
+		if data.Data.Total == 0 && fetched+len(rows) > 0 {
+			logTotalAnomaly(true, "total_zero_with_rows", start, end, page, len(rows), fetched, 0)
+			return nil, false
+		}
 		if len(rows) == 0 && fetched < data.Data.Total {
 			logTotalAnomaly(true, "empty_page_before_total", start, end, page, 0, fetched, data.Data.Total)
 			return nil, false
