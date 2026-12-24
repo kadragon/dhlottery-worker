@@ -695,6 +695,18 @@ func TestAggregateLedgerTotalAnomalyFails(t *testing.T) {
 		"empty first page with total": testutil.Sequence(
 			testutil.StubResponse{Status: 200, Body: `{"data":{"total":3,"list":[]}}`},
 		),
+		"later page total zero without rows": testutil.Sequence(
+			testutil.StubResponse{Status: 200, Body: `{"data":{"total":2,"list":[{"ltGdsCd":"LO40","prchsQty":5}]}}`},
+			testutil.StubResponse{Status: 200, Body: `{"data":{"total":0,"list":[]}}`},
+		),
+		"later page total missing without rows": testutil.Sequence(
+			testutil.StubResponse{Status: 200, Body: `{"data":{"total":2,"list":[{"ltGdsCd":"LO40","prchsQty":5}]}}`},
+			testutil.StubResponse{Status: 200, Body: `{"data":{"list":[]}}`},
+		),
+		"later page total zero with rows": testutil.Sequence(
+			testutil.StubResponse{Status: 200, Body: `{"data":{"total":2,"list":[{"ltGdsCd":"LO40","prchsQty":5}]}}`},
+			testutil.StubResponse{Status: 200, Body: `{"data":{"total":0,"list":[{"ltGdsCd":"LO40","prchsQty":5}]}}`},
+		),
 	}
 	for name, handler := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -710,8 +722,22 @@ func TestAggregateLedgerTotalAnomalyFails(t *testing.T) {
 	}
 }
 
-// Over-delivery and a drifting data.total do not lose rows, so the window
-// still completes; they only log a ledger_total_anomaly warning.
+// A settled window cut short by a zero data.total on a later page must not
+// produce a checkpoint: its partial sum would be frozen in for later runs.
+func TestAggregateLedgerLaterTotalZeroNoCheckpoint(t *testing.T) {
+	stub := &testutil.StubDoer{Handler: testutil.Sequence(
+		testutil.StubResponse{Status: 200, Body: `{"data":{"total":2,"list":[{"ltGdsCd":"LO40","prchsQty":5}]}}`},
+		testutil.StubResponse{Status: 200, Body: `{"data":{"total":0,"list":[]}}`},
+	)}
+	s, cp, ok := aggregateLedgerIncremental(httpclient.NewWithDoer(stub), "20260401", aggNow(t), nil)
+	if ok || cp != nil || s != (LedgerSummary{}) {
+		t.Errorf("expected (zero, nil, false), got (%+v, %+v, %v)", s, cp, ok)
+	}
+}
+
+// Over-delivery and a data.total drifting to another nonzero value do not lose
+// rows, so the window still completes; they only log a ledger_total_anomaly
+// warning.
 func TestAggregateLedgerTotalAnomalyWarns(t *testing.T) {
 	cases := map[string]func(int, testutil.RecordedRequest) (testutil.StubResponse, error){
 		"rows exceed total": testutil.Sequence(
