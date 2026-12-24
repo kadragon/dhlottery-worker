@@ -23,7 +23,7 @@ import (
 type smokeClient interface {
 	Login() error
 	GetAccountInfo() (dhlottery.AccountInfo, error)
-	CheckWinning(time.Time) []dhlottery.WinningResult
+	CheckWinning(time.Time) ([]dhlottery.WinningResult, bool)
 	AggregateLedgerIncremental(startDate string, now time.Time, prev *checkpoint.Checkpoint) (dhlottery.LedgerSummary, *checkpoint.Checkpoint, bool)
 	Collector() *notify.Collector
 }
@@ -72,8 +72,10 @@ func defaultRunChecks() int {
 	}
 
 	fmt.Println("\n== 3) CheckWinning (previous week, lotto + pension) ==")
-	wins := c.CheckWinning(nowFn())
-	if len(wins) == 0 {
+	wins, winsOK := c.CheckWinning(nowFn())
+	if !winsOK {
+		fmt.Println("  ❌ winning check failed")
+	} else if len(wins) == 0 {
 		fmt.Println("✅ checked — no wins in the previous week")
 	}
 	for _, w := range wins {

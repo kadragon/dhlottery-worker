@@ -100,6 +100,6 @@ adversarial TS-vs-Go diff review:
 - **Lottery round fetch (2026-01)**: HTML → `/lt645/selectThsLt645Info.do` JSON API (`ltEpsd` field). HTML unparseable (JS-rendered).
 - **Balance fetch (2026-01)**: `/mypage/home` HTML → `/mypage/selectUserMndp.do` JSON API (`crntEntrsAmt` field).
 - **Purchase request (2026-01)**: `execBuy.do` now requires `saleMdaDcd=10`, `ROUND_DRAW_DATE`, `WAMT_PAY_TLMT_END_DT`, and `Origin`/`Referer`/`X-Requested-With` headers.
-- **Winning check redirect**: On 3xx, return empty result without parsing (200-only).
+- **Winning check redirect**: On 3xx, fail the check without parsing (200-only); the settlement shows `조회 실패`.
 - **Winning ledger migration (2026-01)**: `/myPage.do?method=lottoBuyList` HTML page retired (302→`/errorPage`); winning detection had silently returned empty since `ed82c21`. Migrated to `/mypage/selectMyLotteryledger.do` JSON API (lotto + pension). Win detected on `ltWnAmt > 0` (null=undrawn, 0=lost), not on `wnRnk` — winning-row `wnRnk` encoding is not observable from lost/undrawn data.
 - **el.dhlottery.co.kr cookie**: Uses `JSESSIONID`; falls back to `DHJSESSIONID` if absent.

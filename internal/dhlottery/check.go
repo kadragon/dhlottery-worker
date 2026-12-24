@@ -94,27 +94,28 @@ func compactYmd(date string) string { return strings.ReplaceAll(date, "-", "") }
 // dashYmd converts YYYYMMDD (or YYYY-MM-DD) to YYYY-MM-DD.
 func dashYmd(date string) string { return datekst.AddDaysToYmd(date, 0) }
 
-// checkWinning returns wins drawn in the previous KST week (lotto
-// and pension). Non-fatal by design: network/parse errors and 3xx redirects
-// return an empty slice. Notification is handled by the caller via the weekly
-// settlement summary, so this function does not push payloads.
-func checkWinning(client *httpclient.Client, now time.Time) []WinningResult {
+// checkWinning returns wins drawn in the previous KST week (lotto and
+// pension). ok=false means the check failed (fetch, parse or paging), which is
+// not the same as a week without wins. Non-fatal by design: the caller shows
+// either in the weekly settlement, so this function does not push payloads.
+func checkWinning(client *httpclient.Client, now time.Time) (wins []WinningResult, ok bool) {
+	const perPage = 50
 	r := datekst.CalculatePreviousWeekRange(now)
 
 	// The API filters orders, so include earlier reservations that drew last week.
 	start := compactYmd(datekst.AddDaysToYmd(r.StartDate, -ledgerSettleLagDays))
 	end := compactYmd(r.EndDate)
-	var wins []WinningResult
 	fetched := 0
 	for page := 1; page <= ledgerMaxPages; page++ {
-		data := weeklyLedgerPage(client, start, end, page)
-		if data == nil {
-			return nil
+		data, fetchOK := fetchLedgerPageWithRetry(client, start, end, page, perPage)
+		if !fetchOK {
+			logger.Error("Winning check failed (non-fatal)", logger.Fields{logger.FieldEvent: "winning_check_failed"})
+			return nil, false
 		}
 		rows := data.Data.List
 		if len(rows) == 0 && fetched < data.Data.Total {
 			logTotalAnomaly(true, "empty_page_before_total", start, end, page, 0, fetched, data.Data.Total)
-			return nil
+			return nil, false
 		}
 		fetched += len(rows)
 		rows = slices.DeleteFunc(rows, func(row ledgerRow) bool {
@@ -122,46 +123,11 @@ func checkWinning(client *httpclient.Client, now time.Time) []WinningResult {
 		})
 		wins = append(wins, extractWins(rows)...)
 		if fetched >= data.Data.Total {
-			return wins
+			return wins, true
 		}
 	}
 	logger.Error("Winning check incomplete (non-fatal)", logger.Fields{logger.FieldEvent: "winning_check_failed"})
-	return nil
-}
-
-func weeklyLedgerPage(client *httpclient.Client, start, end string, page int) *ledgerResponse {
-	resp, err := requestLedgerPage(client, start, end, page, 50)
-	if err != nil {
-		logger.Error("Winning check failed (non-fatal)", logger.Fields{
-			logger.FieldEvent: "winning_check_failed", logger.FieldError: err.Error(),
-		})
-		return nil
-	}
-
-	// redirect: 'manual' means a 3xx is not success — usually an expired
-	// session. Only 200 returns parseable JSON.
-	if resp.Status != 200 {
-		isRedirect := resp.Status >= 300 && resp.Status < 400
-		fields := logger.Fields{logger.FieldStatus: resp.Status}
-		if isRedirect {
-			fields[logger.FieldEvent] = "winning_fetch_redirect"
-			fields["location"] = resp.Header.Get("Location")
-		} else {
-			fields[logger.FieldEvent] = "winning_fetch_failed"
-		}
-		logger.Error("Winning fetch failed", fields)
-		return nil
-	}
-
-	var data ledgerResponse
-	if err := resp.JSON(&data); err != nil {
-		logger.Error("Winning check failed (non-fatal)", logger.Fields{
-			logger.FieldEvent: "winning_check_failed", logger.FieldError: err.Error(),
-		})
-		return nil
-	}
-
-	return &data
+	return nil, false
 }
 
 // ledgerWindowDays is the per-query date span. The ledger API silently returns
@@ -422,8 +388,9 @@ func logTotalAnomaly(fails bool, reason, strDt, endDt string, page, rows, fetche
 
 // fetchLedgerPageWithRetry retries a transiently failed page fetch (transport
 // error or httpclient.TransientStatus) once after ledgerRetryDelay, so a single
-// blip does not fail the whole all-or-nothing aggregation. Permanent failures
-// (other statuses, redirects, unparseable bodies) fail without a retry.
+// blip does not fail the weekly check or the all-or-nothing aggregation.
+// Permanent failures (other statuses, redirects, unparseable bodies) fail
+// without a retry.
 func fetchLedgerPageWithRetry(client *httpclient.Client, strDt, endDt string, page, perPage int) (ledgerResponse, bool) {
 	var data ledgerResponse
 	var ok bool
@@ -440,28 +407,31 @@ func fetchLedgerPageWithRetry(client *httpclient.Client, strDt, endDt string, pa
 // the failure is worth retrying. A transient failure with willRetry set is
 // logged as a warning (ledger_retry_attempt); every other failure as an error.
 func fetchLedgerPage(client *httpclient.Client, strDt, endDt string, page, perPage int, willRetry bool) (data ledgerResponse, ok, transient bool) {
-	fail := func(transient bool, event string, fields logger.Fields) (ledgerResponse, bool, bool) {
+	fail := func(transient bool, fields logger.Fields) (ledgerResponse, bool, bool) {
 		fields["srchStrDt"], fields["srchEndDt"], fields["page"] = strDt, endDt, page
 		if transient && willRetry {
 			fields[logger.FieldEvent] = "ledger_retry_attempt"
 			logger.Warn("Ledger page fetch failed, retrying", fields)
 		} else {
-			fields[logger.FieldEvent] = event
-			logger.Error("Ledger aggregate failed (non-fatal)", fields)
+			fields[logger.FieldEvent] = "ledger_page_fetch_failed"
+			logger.Error("Ledger page fetch failed (non-fatal)", fields)
 		}
 		return data, false, transient
 	}
 
 	resp, err := requestLedgerPage(client, strDt, endDt, page, perPage)
 	if err != nil {
-		return fail(true, "ledger_aggregate_failed", logger.Fields{logger.FieldError: err.Error()})
+		return fail(true, logger.Fields{logger.FieldError: err.Error()})
 	}
 	if resp.Status != 200 {
-		return fail(httpclient.TransientStatus(resp.Status), "ledger_aggregate_fetch_failed",
-			logger.Fields{logger.FieldStatus: resp.Status})
+		fields := logger.Fields{logger.FieldStatus: resp.Status}
+		if location := resp.Header.Get("Location"); location != "" {
+			fields["location"] = location // a redirect usually means an expired session
+		}
+		return fail(httpclient.TransientStatus(resp.Status), fields)
 	}
 	if err := resp.JSON(&data); err != nil {
-		return fail(false, "ledger_aggregate_failed", logger.Fields{logger.FieldError: err.Error()})
+		return fail(false, logger.Fields{logger.FieldError: err.Error()})
 	}
 	return data, true, false
 }

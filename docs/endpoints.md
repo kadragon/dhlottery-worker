@@ -57,7 +57,7 @@ Both require `Origin`, `Referer`, `X-Requested-With` headers.
 
 | Endpoint | Method | Purpose |
 |----------|--------|---------|
-| `/mypage/selectMyLotteryledger.do` | GET | Purchase/winning ledger (JSON). Covers lotto (`LO40`) and pension (`LP72`). 200 only; 3xx returns empty result after logging. |
+| `/mypage/selectMyLotteryledger.do` | GET | Purchase/winning ledger (JSON). Covers lotto (`LO40`) and pension (`LP72`). 200 only; any other status fails the lookup after logging, with the single transient retry described below, and the settlement shows `조회 실패`. |
 
 Query params: `srchStrDt`/`srchEndDt` (YYYYMMDD, previous KST week plus 35 preceding days of orders), `pageNum` starting at 1 and paged via `data.total`, `recordCountPerPage=50`, plus empty `sort`/`ltGdsCd`/`winResult`/`lramSmam`. Headers mirror the RSA-key fetch (`Accept: application/json…`, `X-Requested-With`, `ajax: true`, `Referer: /mypage/mylotteryledger`).
 

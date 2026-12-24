@@ -23,7 +23,7 @@ type Client interface {
 	CheckDeposit(requiredAmount int) (bool, error)
 	ReservePensionNextWeek() dhlottery.PensionReserveOutcome
 	Buy(now time.Time) dhlottery.PurchaseOutcome
-	CheckWinning(now time.Time) []dhlottery.WinningResult
+	CheckWinning(now time.Time) ([]dhlottery.WinningResult, bool)
 	AggregateLedgerIncremental(startDate string, now time.Time, prev *checkpoint.Checkpoint) (dhlottery.LedgerSummary, *checkpoint.Checkpoint, bool)
 	Collector() *notify.Collector
 }
@@ -38,8 +38,8 @@ var (
 	saveUndelivered = checkpoint.SaveUndelivered
 )
 
-// lookupFailed is shown for cumulative settlement fields when the ledger
-// aggregation lookup failed, instead of a misleading zero.
+// lookupFailed is shown for settlement fields whose ledger lookup failed,
+// instead of a misleading zero.
 const lookupFailed = "조회 실패"
 
 func workflowError(err error) notify.Payload {
@@ -81,10 +81,10 @@ func RunWorkflow(now time.Time, client Client) bool {
 			}
 		}
 
-		wins := client.CheckWinning(now)
+		wins, winsOK := client.CheckWinning(now)
 		summary, ok := aggregateLedger(client, now)
 
-		collector.Add(buildSettlementPayload(weeklyPurchase, sumWins(wins), summary, ok))
+		collector.Add(buildSettlementPayload(weeklyPurchase, sumWins(wins), winsOK, summary, ok))
 	}
 
 	// Always non-empty here: a login error or the settlement payload was added.
@@ -187,9 +187,13 @@ func signedCurrency(net int) string {
 
 // buildSettlementPayload assembles the weekly 주간 결산 summary: this week's
 // purchase/winning plus lifetime cumulative totals and the signed net. When the
-// ledger lookup failed (summaryOK=false), the cumulative fields show "조회 실패"
-// instead of a misleading zero summary.
-func buildSettlementPayload(weeklyPurchase, weeklyWinning int, s dhlottery.LedgerSummary, summaryOK bool) notify.Payload {
+// weekly check (winningOK=false) or the ledger aggregation (summaryOK=false)
+// failed, the fields it feeds show "조회 실패" instead of a misleading zero.
+func buildSettlementPayload(weeklyPurchase, weeklyWinning int, winningOK bool, s dhlottery.LedgerSummary, summaryOK bool) notify.Payload {
+	winning := lookupFailed
+	if winningOK {
+		winning = format.Currency(weeklyWinning)
+	}
 	cumPurchase, cumWinning, net := lookupFailed, lookupFailed, lookupFailed
 	if summaryOK {
 		cumPurchase = format.Currency(s.CumulativePurchase)
@@ -201,7 +205,7 @@ func buildSettlementPayload(weeklyPurchase, weeklyWinning int, s dhlottery.Ledge
 		Title: "주간 결산",
 		Details: []notify.KV{
 			{Key: "이번 주 구매", Value: format.Currency(weeklyPurchase)},
-			{Key: "지난주 당첨", Value: format.Currency(weeklyWinning)},
+			{Key: "지난주 당첨", Value: winning},
 			{Key: "누적 구매", Value: cumPurchase},
 			{Key: "누적 당첨", Value: cumWinning},
 			{Key: "결산", Value: net},

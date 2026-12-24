@@ -138,8 +138,8 @@ func TestCheckWinningURLParams(t *testing.T) {
 
 func TestCheckWinningReturnsWins(t *testing.T) {
 	client, _ := checkClient(testutil.StubResponse{Status: 200, Body: ledgerFixture(t)})
-	results := checkWinning(client, parseTime(t, "2026-05-18T10:00:00+09:00"))
-	if len(results) != 1 || results[0].RoundNumber != 1224 {
+	results, ok := checkWinning(client, parseTime(t, "2026-05-18T10:00:00+09:00"))
+	if !ok || len(results) != 1 || results[0].RoundNumber != 1224 {
 		t.Fatalf("expected only the May 16 lotto win, got %+v", results)
 	}
 }
@@ -163,8 +163,8 @@ func TestCheckWinningPensionDrawWeek(t *testing.T) {
 	client := httpclient.NewWithDoer(stub)
 	monday := parseTime(t, "2026-05-18T10:00:00+09:00")
 	for i, want := range []int{0, 1, 0} {
-		got := checkWinning(client, monday.AddDate(0, 0, 7*i))
-		if len(got) != want || (want == 1 && (got[0].RoundNumber != 316 || got[0].PrizeAmount != 1000000)) {
+		got, ok := checkWinning(client, monday.AddDate(0, 0, 7*i))
+		if !ok || len(got) != want || (want == 1 && (got[0].RoundNumber != 316 || got[0].PrizeAmount != 1000000)) {
 			t.Errorf("week %d: expected %d pension wins, got %+v", i, want, got)
 		}
 	}
@@ -175,8 +175,8 @@ func TestCheckWinningPages(t *testing.T) {
 		testutil.JSON(`{"data":{"total":2,"list":[{"epsdRflDt":"2026-05-18","ltWnAmt":5000}]}}`),
 		testutil.JSON(`{"data":{"total":2,"list":[{"epsdRflDt":"2026-05-24","ltWnAmt":1000}]}}`),
 	)}
-	got := checkWinning(httpclient.NewWithDoer(stub), parseTime(t, "2026-05-25T10:00:00+09:00"))
-	if len(got) != 2 || len(stub.Requests) != 2 || !strings.Contains(stub.Requests[1].URL, "pageNum=2") {
+	got, ok := checkWinning(httpclient.NewWithDoer(stub), parseTime(t, "2026-05-25T10:00:00+09:00"))
+	if !ok || len(got) != 2 || len(stub.Requests) != 2 || !strings.Contains(stub.Requests[1].URL, "pageNum=2") {
 		t.Fatalf("expected both boundary draws across two pages, got %+v", got)
 	}
 }
@@ -184,41 +184,62 @@ func TestCheckWinningPages(t *testing.T) {
 func TestCheckWinningNoWin(t *testing.T) {
 	body := `{"data":{"total":1,"list":[{"ltGdsCd":"LO40","ltGdsNm":"로또6/45","ltEpsd":1225,"ltWnResult":"낙첨","ltWnAmt":0,"wnRnk":null}]}}`
 	client, _ := checkClient(testutil.StubResponse{Status: 200, Body: body})
-	results := checkWinning(client, parseTime(t, "2025-12-15T10:00:00+09:00"))
-	if len(results) != 0 {
-		t.Errorf("expected no wins, got %+v", results)
+	results, ok := checkWinning(client, parseTime(t, "2025-12-15T10:00:00+09:00"))
+	if !ok || len(results) != 0 {
+		t.Errorf("expected a successful check without wins, got %+v", results)
 	}
 }
 
 func TestCheckWinningEmptyList(t *testing.T) {
 	client, _ := checkClient(testutil.StubResponse{Status: 200, Body: `{"data":{"total":0,"list":[]}}`})
-	if results := checkWinning(client, parseTime(t, "2025-12-15T10:00:00+09:00")); len(results) != 0 {
-		t.Errorf("expected empty, got %+v", results)
+	if results, ok := checkWinning(client, parseTime(t, "2025-12-15T10:00:00+09:00")); !ok || len(results) != 0 {
+		t.Errorf("expected a successful empty check, got %+v, ok=%v", results, ok)
 	}
 }
 
-func TestCheckWinningFetchFailure(t *testing.T) {
-	client, _ := checkClient(testutil.StubResponse{Status: 500, Body: "error"})
-	if results := checkWinning(client, parseTime(t, "2025-12-15T10:00:00+09:00")); len(results) != 0 {
-		t.Errorf("expected empty on fetch failure, got %+v", results)
+func TestCheckWinningFailures(t *testing.T) {
+	for name, tc := range map[string]struct {
+		responses []testutil.StubResponse
+		requests  int
+	}{
+		"transient status twice": {[]testutil.StubResponse{{Status: 503}}, 2},
+		"permanent status":       {[]testutil.StubResponse{{Status: 404}}, 1},
+		"unparseable body":       {[]testutil.StubResponse{{Status: 200, Body: "<html>not json</html>"}}, 1},
+		"redirect": {[]testutil.StubResponse{{
+			Status: 302,
+			Header: http.Header{"Location": {"https://www.dhlottery.co.kr/errorPage"}},
+		}}, 1},
+		"empty page before total": {[]testutil.StubResponse{
+			testutil.JSON(`{"data":{"total":2,"list":[{"epsdRflDt":"2025-12-10","ltWnAmt":5000}]}}`),
+			testutil.JSON(`{"data":{"total":2,"list":[]}}`),
+		}, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			noLedgerSleep(t)
+			stub := &testutil.StubDoer{Handler: testutil.Sequence(tc.responses...)}
+			results, ok := checkWinning(httpclient.NewWithDoer(stub), parseTime(t, "2025-12-15T10:00:00+09:00"))
+			if ok || len(results) != 0 {
+				t.Errorf("expected a failed check, got %+v, ok=%v", results, ok)
+			}
+			if len(stub.Requests) != tc.requests {
+				t.Errorf("requests = %d, want %d", len(stub.Requests), tc.requests)
+			}
+		})
 	}
 }
 
-func TestCheckWinningParseFailure(t *testing.T) {
-	client, _ := checkClient(testutil.StubResponse{Status: 200, Body: "<html>not json</html>"})
-	if results := checkWinning(client, parseTime(t, "2025-12-15T10:00:00+09:00")); len(results) != 0 {
-		t.Errorf("expected empty on parse failure, got %+v", results)
+func TestCheckWinningRetriesTransientFailure(t *testing.T) {
+	slept := noLedgerSleep(t)
+	stub := &testutil.StubDoer{Handler: testutil.Sequence(
+		testutil.StubResponse{Status: 503},
+		testutil.JSON(`{"data":{"total":1,"list":[{"epsdRflDt":"2025-12-10","ltWnAmt":5000}]}}`),
+	)}
+	results, ok := checkWinning(httpclient.NewWithDoer(stub), parseTime(t, "2025-12-15T10:00:00+09:00"))
+	if !ok || len(results) != 1 || results[0].PrizeAmount != 5000 {
+		t.Errorf("expected the win after one retry, got %+v, ok=%v", results, ok)
 	}
-}
-
-func TestCheckWinningRedirect(t *testing.T) {
-	client, _ := checkClient(testutil.StubResponse{
-		Status: 302,
-		Header: http.Header{"Location": {"https://www.dhlottery.co.kr/errorPage"}},
-		Body:   "",
-	})
-	if results := checkWinning(client, parseTime(t, "2025-12-15T10:00:00+09:00")); len(results) != 0 {
-		t.Errorf("expected empty on redirect, got %+v", results)
+	if len(stub.Requests) != 2 || len(*slept) != 1 || (*slept)[0] != ledgerRetryDelay {
+		t.Errorf("requests = %d, sleeps = %v; want one retry after %v", len(stub.Requests), *slept, ledgerRetryDelay)
 	}
 }
 
@@ -571,8 +592,8 @@ func TestAggregateLedgerRetryFailureLogLevels(t *testing.T) {
 		t.Fatal("expected ok=false after retry exhausted")
 	}
 	events := logEvents(t, logs)
-	if events["ledger_retry_attempt"] != "warn" || events["ledger_aggregate_fetch_failed"] != "error" {
-		t.Errorf("events = %v, want ledger_retry_attempt=warn and ledger_aggregate_fetch_failed=error", events)
+	if events["ledger_retry_attempt"] != "warn" || events["ledger_page_fetch_failed"] != "error" {
+		t.Errorf("events = %v, want ledger_retry_attempt=warn and ledger_page_fetch_failed=error", events)
 	}
 	if !strings.Contains(logs.String(), `"srchStrDt"`) {
 		t.Errorf("failure logs lack the window: %s", logs.String())
