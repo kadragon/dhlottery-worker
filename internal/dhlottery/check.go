@@ -116,8 +116,7 @@ func checkWinning(client *httpclient.Client, now time.Time) (wins []WinningResul
 			return nil, false
 		}
 		rows := data.Data.List
-		if data.Data.Total == 0 && fetched+len(rows) > 0 {
-			logTotalAnomaly(true, "total_zero_with_rows", start, end, page, len(rows), fetched, 0)
+		if unusableTotal(start, end, page, len(rows), fetched, data.Data.Total) {
 			return nil, false
 		}
 		if len(rows) == 0 && fetched < data.Data.Total {
@@ -319,8 +318,9 @@ func sumRange(client *httpclient.Client, start, end string) (purchase, winning i
 // paging through all rows via data.total. Returns ok=false on any fetch error
 // (after one retry), when the ledgerMaxPages backstop is exhausted before
 // data.total rows were read, or when data.total contradicts the rows (a
-// missing/zero total on any page once rows were read, or an empty page before
-// total rows arrived), so a truncated sum is never reported as complete.
+// negative total on any page, a missing/zero total once rows were read, or an
+// empty page before total rows arrived), so a truncated sum is never reported
+// as complete.
 func aggregateWindow(client *httpclient.Client, strDt, endDt string) (purchase, winning int, ok bool) {
 	const perPage = 100
 
@@ -331,8 +331,7 @@ func aggregateWindow(client *httpclient.Client, strDt, endDt string) (purchase, 
 			return 0, 0, false
 		}
 		rows := len(data.Data.List)
-		if data.Data.Total == 0 && fetched+rows > 0 {
-			logTotalAnomaly(true, "total_zero_with_rows", strDt, endDt, page, rows, fetched, 0)
+		if unusableTotal(strDt, endDt, page, rows, fetched, data.Data.Total) {
 			return 0, 0, false
 		}
 		if page == 1 {
@@ -371,11 +370,28 @@ func aggregateWindow(client *httpclient.Client, strDt, endDt string) (purchase, 
 	return 0, 0, false
 }
 
+// unusableTotal reports (and logs) a data.total that cannot bound paging: a
+// negative one, or a zero/missing one although rows were read. Either would
+// satisfy fetched >= total at once and pass a partial read off as complete.
+func unusableTotal(strDt, endDt string, page, rows, fetched, total int) bool {
+	var reason string
+	switch {
+	case total < 0:
+		reason = "total_negative"
+	case total == 0 && fetched+rows > 0:
+		reason = "total_zero_with_rows"
+	default:
+		return false
+	}
+	logTotalAnomaly(true, reason, strDt, endDt, page, rows, fetched, total)
+	return true
+}
+
 // logTotalAnomaly records a page whose data.total disagrees with its rows
 // (rows on this page, fetched across the window so far, total as reported).
 // Realtest confirmed data.total tracks the row count, so an anomaly that means
 // rows went missing fails the window (logged as error); one that loses no rows
-// (over-delivery, a total drifting to another nonzero value) is only a warning.
+// (over-delivery, a total drifting to another positive value) is only a warning.
 func logTotalAnomaly(fails bool, reason, strDt, endDt string, page, rows, fetched, total int) {
 	log := logger.Warn
 	if fails {
