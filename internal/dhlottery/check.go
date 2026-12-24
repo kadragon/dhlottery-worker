@@ -43,9 +43,11 @@ func requestLedgerPage(client *httpclient.Client, strDt, endDt string, page, per
 	})
 }
 
-// ledgerResponse is the /mypage/selectMyLotteryledger.do payload.
+// ledgerResponse is the /mypage/selectMyLotteryledger.do payload. Data is a
+// pointer so fetchLedgerPage can reject a body without it; it is non-nil on
+// every page fetched successfully.
 type ledgerResponse struct {
-	Data struct {
+	Data *struct {
 		Total int         `json:"total"`
 		List  []ledgerRow `json:"list"`
 	} `json:"data"`
@@ -394,8 +396,8 @@ func logTotalAnomaly(fails bool, reason, strDt, endDt string, page, rows, fetche
 // fetchLedgerPageWithRetry retries a transiently failed page fetch (transport
 // error or httpclient.TransientStatus) once after ledgerRetryDelay, so a single
 // blip does not fail the weekly check or the all-or-nothing aggregation.
-// Permanent failures (other statuses, redirects, unparseable bodies) fail
-// without a retry.
+// Permanent failures (other statuses, redirects, unparseable bodies, bodies
+// without data) fail without a retry.
 func fetchLedgerPageWithRetry(client *httpclient.Client, strDt, endDt string, page, perPage int) (ledgerResponse, bool) {
 	var data ledgerResponse
 	var ok bool
@@ -408,9 +410,10 @@ func fetchLedgerPageWithRetry(client *httpclient.Client, strDt, endDt string, pa
 }
 
 // fetchLedgerPage fetches one page of the ledger. Returns ok=false on any
-// network/parse error, redirect, or non-200 status; transient reports whether
-// the failure is worth retrying. A transient failure with willRetry set is
-// logged as a warning (ledger_retry_attempt); every other failure as an error.
+// network/parse error, redirect, non-200 status, or body without data;
+// transient reports whether the failure is worth retrying. A transient failure
+// with willRetry set is logged as a warning (ledger_retry_attempt); every other
+// failure as an error.
 func fetchLedgerPage(client *httpclient.Client, strDt, endDt string, page, perPage int, willRetry bool) (data ledgerResponse, ok, transient bool) {
 	fail := func(transient bool, fields logger.Fields) (ledgerResponse, bool, bool) {
 		fields["srchStrDt"], fields["srchEndDt"], fields["page"] = strDt, endDt, page
@@ -437,6 +440,9 @@ func fetchLedgerPage(client *httpclient.Client, strDt, endDt string, page, perPa
 	}
 	if err := resp.JSON(&data); err != nil {
 		return fail(false, logger.Fields{logger.FieldError: err.Error()})
+	}
+	if data.Data == nil {
+		return fail(false, logger.Fields{logger.FieldError: "response has no data object"})
 	}
 	return data, true, false
 }

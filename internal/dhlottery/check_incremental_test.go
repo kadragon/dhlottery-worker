@@ -206,6 +206,24 @@ func TestAggregateLedgerIncrementalFailure(t *testing.T) {
 	}
 }
 
+// A window whose response has no data object is a failed read, not a window
+// without purchases: no checkpoint may be built from the other windows.
+func TestAggregateLedgerIncrementalMissingDataNoCheckpoint(t *testing.T) {
+	for _, body := range []string{`{}`, `{"data":null}`} {
+		t.Run(body, func(t *testing.T) {
+			// Full scan from 20251201: the settled range spans two windows.
+			stub := &testutil.StubDoer{Handler: testutil.Sequence(incRow("0"), testutil.JSON(body), incRow("0"))}
+			s, next, ok := aggregateLedgerIncremental(httpclient.NewWithDoer(stub), "20251201", aggNow(t), nil)
+			if ok || next != nil || s != (LedgerSummary{}) {
+				t.Errorf("got (%+v, %+v, %v), want all-or-nothing failure", s, next, ok)
+			}
+			if len(stub.Requests) != 2 {
+				t.Errorf("requests = %d, want 2 (no retry, no later window)", len(stub.Requests))
+			}
+		})
+	}
+}
+
 func TestCheckpointResumable(t *testing.T) {
 	now := time.Date(2026, 10, 5, 1, 0, 0, 0, time.UTC) // KST 2026-10-05; settled cutoff 2026-08-31
 	cases := map[string]struct {
