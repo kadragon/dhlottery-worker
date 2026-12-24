@@ -318,9 +318,9 @@ func sumRange(client *httpclient.Client, start, end string) (purchase, winning i
 // aggregateWindow sums purchase and winning over a single [strDt, endDt] window,
 // paging through all rows via data.total. Returns ok=false on any fetch error
 // (after one retry), when the ledgerMaxPages backstop is exhausted before
-// data.total rows were read, or when data.total contradicts the rows (rows with
-// a missing/zero total, or an empty page before total rows arrived), so a
-// truncated sum is never reported as complete.
+// data.total rows were read, or when data.total contradicts the rows (a
+// missing/zero total on any page once rows were read, or an empty page before
+// total rows arrived), so a truncated sum is never reported as complete.
 func aggregateWindow(client *httpclient.Client, strDt, endDt string) (purchase, winning int, ok bool) {
 	const perPage = 100
 
@@ -331,12 +331,12 @@ func aggregateWindow(client *httpclient.Client, strDt, endDt string) (purchase, 
 			return 0, 0, false
 		}
 		rows := len(data.Data.List)
+		if data.Data.Total == 0 && fetched+rows > 0 {
+			logTotalAnomaly(true, "total_zero_with_rows", strDt, endDt, page, rows, fetched, 0)
+			return 0, 0, false
+		}
 		if page == 1 {
 			total = data.Data.Total
-			if total == 0 && rows > 0 {
-				logTotalAnomaly(true, "total_zero_with_rows", strDt, endDt, page, rows, fetched, total)
-				return 0, 0, false
-			}
 		} else if data.Data.Total != total {
 			logTotalAnomaly(false, "total_changed", strDt, endDt, page, rows, fetched, data.Data.Total)
 			total = data.Data.Total // later checks follow the server's latest count
@@ -375,7 +375,7 @@ func aggregateWindow(client *httpclient.Client, strDt, endDt string) (purchase, 
 // (rows on this page, fetched across the window so far, total as reported).
 // Realtest confirmed data.total tracks the row count, so an anomaly that means
 // rows went missing fails the window (logged as error); one that loses no rows
-// (over-delivery, a drifting total) is only a warning.
+// (over-delivery, a total drifting to another nonzero value) is only a warning.
 func logTotalAnomaly(fails bool, reason, strDt, endDt string, page, rows, fetched, total int) {
 	log := logger.Warn
 	if fails {
