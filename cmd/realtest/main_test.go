@@ -89,9 +89,9 @@ func (f *fakeSmokeClient) GetAccountInfo() (dhlottery.AccountInfo, error) {
 	return dhlottery.AccountInfo{Balance: 10000, CurrentRound: 1206}, nil
 }
 
-func (f *fakeSmokeClient) CheckWinning(time.Time) []dhlottery.WinningResult {
+func (f *fakeSmokeClient) CheckWinning(time.Time) ([]dhlottery.WinningResult, bool) {
 	f.checkWinningCalled = true
-	return nil
+	return nil, true
 }
 
 func (f *fakeSmokeClient) AggregateLedgerIncremental(_ string, _ time.Time, prev *checkpoint.Checkpoint) (dhlottery.LedgerSummary, *checkpoint.Checkpoint, bool) {

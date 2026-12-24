@@ -16,7 +16,7 @@ Three shapes are in use. Pick the one that matches the orchestrator's treatment 
 |---------|------------|---------|
 | **Return error** | Downstream work cannot proceed without the value. The orchestrator collects the error into a notification and branches. | `auth.go` (login, initSession, RSA fetch), `account.go` (balance/round fetch) → surfaced via `Client.Login` / `Client.CheckDeposit` |
 | **Return outcome** | Failure must not abort the workflow, but the caller wants a typed result. The function handles errors internally, pushes its own notification, then returns a value (never an error). | `buy.go` (`PurchaseOutcome`), `pension_reserve.go` (`PensionReserveOutcome`), `charge.go` (`bool` canPurchase) |
-| **Return empty** | Failure and "nothing to report" are indistinguishable to the caller. Notification only fires on non-empty results. | `check.go` — `checkWinning()` returns `nil` on non-fatal HTTP/parse error |
+| **Return ok flag** | Failure must not abort the workflow, but the caller must tell it from "nothing to report". The function logs the failure and returns `ok=false`; the settlement then shows `조회 실패` instead of a zero. | `check.go` — `checkWinning()` (`[]WinningResult, bool`), `aggregateLedgerIncremental()` |
 
 **Anti-patterns:**
 - Don't mix patterns in one function (sometimes error, sometimes outcome).
@@ -32,7 +32,7 @@ Three shapes are in use. Pick the one that matches the orchestrator's treatment 
 
 - All logging uses `internal/logger` (JSON lines). Never call `fmt.Println`/`log.Print` for production logging.
 - Debug logs are gated by `DEBUG=true`. Log at the site of the event with enough structured context to diagnose without a debugger.
-- Never log secrets or cookie values (see the cookie-overwrite warning, which logs the name only).
+- Never log secrets or cookie values (see the cookie-overwrite warning, which logs the name only). Pass request errors through `httpclient.StripURL` when the URL embeds a credential or secret ID.
 
 ## Package Structure
 

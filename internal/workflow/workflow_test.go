@@ -23,6 +23,7 @@ type fakeClient struct {
 	buyOutcome   dhlottery.PurchaseOutcome
 	reserveOut   dhlottery.PensionReserveOutcome
 	wins         []dhlottery.WinningResult
+	winsFailed   bool
 	summary      dhlottery.LedgerSummary
 	summaryOK    bool
 	aggStartDate string
@@ -65,9 +66,9 @@ func (f *fakeClient) Buy(now time.Time) dhlottery.PurchaseOutcome {
 	f.buyNow = now
 	return f.buyOutcome
 }
-func (f *fakeClient) CheckWinning(time.Time) []dhlottery.WinningResult {
+func (f *fakeClient) CheckWinning(time.Time) ([]dhlottery.WinningResult, bool) {
 	f.checkWinning++
-	return f.wins
+	return f.wins, !f.winsFailed
 }
 func (f *fakeClient) AggregateLedgerIncremental(startDate string, _ time.Time, prev *checkpoint.Checkpoint) (dhlottery.LedgerSummary, *checkpoint.Checkpoint, bool) {
 	f.aggregate++
@@ -177,12 +178,13 @@ func settlementDetail(p notify.Payload, key string) string {
 	return ""
 }
 
-// A skipped (duplicate) pension reserve still reports TotalAmount=5000, but no
-// money was spent this run, so it must not be counted in 이번 주 구매.
+// A skipped (duplicate) pension reserve reports Success with TotalAmount=5000
+// (see checkForDuplicates), but no money was spent this run, so it must not be
+// counted in 이번 주 구매.
 func TestRunWorkflowSkippedPensionNotCounted(t *testing.T) {
 	cap := installSend(t, true)
 	f := newFake()
-	f.reserveOut = dhlottery.PensionReserveOutcome{Skipped: true, TotalAmount: 5000}
+	f.reserveOut = dhlottery.PensionReserveOutcome{Status: "skipped", Success: true, Skipped: true, TotalAmount: 5000}
 	f.buyOutcome = dhlottery.PurchaseOutcome{Success: true, TotalAmount: 5000}
 
 	RunWorkflow(time.Now(), f)
@@ -206,6 +208,35 @@ func TestRunWorkflowSettlementLookupFailed(t *testing.T) {
 		if got := settlementDetail(last, key); got != "조회 실패" {
 			t.Errorf("%s = %q, want 조회 실패", key, got)
 		}
+	}
+}
+
+// A failed weekly check must not read as a week without wins, and must leave
+// the lifetime totals alone.
+func TestRunWorkflowWeeklyWinning(t *testing.T) {
+	for name, tc := range map[string]struct {
+		failed bool
+		want   string
+	}{
+		"check failed": {true, "조회 실패"},
+		"no wins":      {false, "0원"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cap := installSend(t, true)
+			f := newFake()
+			f.winsFailed = tc.failed
+			f.summary = dhlottery.LedgerSummary{CumulativeWinning: 1000}
+
+			RunWorkflow(time.Now(), f)
+
+			last := cap.payloads[len(cap.payloads)-1]
+			if got := settlementDetail(last, "지난주 당첨"); got != tc.want {
+				t.Errorf("지난주 당첨 = %q, want %q", got, tc.want)
+			}
+			if got := settlementDetail(last, "누적 당첨"); got != "1,000원" {
+				t.Errorf("누적 당첨 = %q, want 1,000원", got)
+			}
+		})
 	}
 }
 

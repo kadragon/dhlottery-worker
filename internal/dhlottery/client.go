@@ -47,8 +47,9 @@ func (c *Client) Buy(now time.Time) PurchaseOutcome {
 	return purchaseLottery(c.http, now, c.collector)
 }
 
-// CheckWinning checks the previous week's winning results.
-func (c *Client) CheckWinning(now time.Time) []WinningResult {
+// CheckWinning checks the previous week's winning results; false means the
+// check failed, not that nothing was won.
+func (c *Client) CheckWinning(now time.Time) ([]WinningResult, bool) {
 	return checkWinning(c.http, now)
 }
 

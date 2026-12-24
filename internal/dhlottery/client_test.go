@@ -63,8 +63,8 @@ func TestClientCheckWinning(t *testing.T) {
 	}))
 	monday := parseTime(t, "2026-05-11T10:00:00+09:00")
 	for week, round := range []int{1223, 1224, 316} {
-		results := c.CheckWinning(monday.AddDate(0, 0, 7*week))
-		if len(results) != 1 || results[0].RoundNumber != round {
+		results, ok := c.CheckWinning(monday.AddDate(0, 0, 7*week))
+		if !ok || len(results) != 1 || results[0].RoundNumber != round {
 			t.Errorf("week %d: want only round %d, got %+v", week, round, results)
 		}
 	}
