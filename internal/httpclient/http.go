@@ -1,6 +1,7 @@
-// Package httpclient is an HTTP client with automatic, ordered cookie
-// management and manual redirect handling (3xx responses are returned as-is so
-// callers can inspect Location and preserve cookies across hops).
+// Package httpclient is the HTTP client for the DHLottery sites: a browser
+// User-Agent on every request, automatic, ordered cookie management, and manual
+// redirect handling (3xx responses are returned as-is so callers can inspect
+// Location and preserve cookies across hops).
 package httpclient
 
 import (
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kadragon/dhlottery-worker/internal/constants"
 	"github.com/kadragon/dhlottery-worker/internal/logger"
 )
 
@@ -19,7 +21,7 @@ type Doer interface {
 	Do(req *http.Request) (*http.Response, error)
 }
 
-// RequestOptions configures a single request.
+// RequestOptions configures a single request. Headers need no User-Agent.
 type RequestOptions struct {
 	Method  string
 	Headers map[string]string
@@ -113,7 +115,8 @@ func (c *Client) capture(name, value string) {
 	c.store(name, value)
 }
 
-// Fetch performs a request, injecting stored cookies and capturing Set-Cookie.
+// Fetch performs a request, adding the User-Agent and stored cookies and
+// capturing Set-Cookie.
 func (c *Client) Fetch(rawURL string, opts RequestOptions) (*Response, error) {
 	method := opts.Method
 	if method == "" {
@@ -129,6 +132,7 @@ func (c *Client) Fetch(rawURL string, opts RequestOptions) (*Response, error) {
 	if err != nil {
 		return nil, err
 	}
+	req.Header.Set("User-Agent", constants.UserAgent)
 	for k, v := range opts.Headers {
 		req.Header.Set(k, v)
 	}

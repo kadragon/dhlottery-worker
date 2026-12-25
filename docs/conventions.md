@@ -26,6 +26,7 @@ Three shapes are in use. Pick the one that matches the orchestrator's treatment 
 
 - Domain functions receive `*httpclient.Client` — they never call `net/http` directly.
 - The client wraps an injectable `Doer`; tests construct it via `httpclient.NewWithDoer(stub)` so the real cookie/redirect logic is exercised without mocking our own code.
+- The client sends the browser `User-Agent` on every request; header maps never list it.
 - Redirect following is manual (the real client uses `http.ErrUseLastResponse`). Inspect `Location` headers explicitly (`auth.go fetchWithRedirects`).
 
 ## Logging

@@ -43,7 +43,6 @@ type roundInfo struct {
 func createAjaxHeaders(referer string) map[string]string {
 	return map[string]string{
 		constants.HeaderContentType:    "application/x-www-form-urlencoded; charset=UTF-8",
-		constants.HeaderUserAgent:      constants.UserAgent,
 		"Origin":                       elBaseURL,
 		constants.HeaderReferer:        referer,
 		constants.HeaderXRequestedWith: constants.HeaderXRequestedWithValue,
@@ -90,9 +89,7 @@ func buildReserveFormPayload(ri roundInfo, deposit int, winDate string) string {
 }
 
 func bootstrapElSession(client *httpclient.Client) error {
-	totalResp, err := client.Fetch(totalGameURL, httpclient.RequestOptions{
-		Headers: map[string]string{constants.HeaderUserAgent: constants.UserAgent},
-	})
+	totalResp, err := client.Fetch(totalGameURL, httpclient.RequestOptions{})
 	if err != nil {
 		return err
 	}
@@ -102,8 +99,7 @@ func bootstrapElSession(client *httpclient.Client) error {
 
 	reserveResp, err := client.Fetch(reservePageURL, httpclient.RequestOptions{
 		Headers: map[string]string{
-			constants.HeaderUserAgent: constants.UserAgent,
-			constants.HeaderReferer:   totalGameURL,
+			constants.HeaderReferer: totalGameURL,
 		},
 	})
 	if err != nil {

@@ -28,7 +28,6 @@ const (
 func buyAjaxHeaders(contentType string) map[string]string {
 	return map[string]string{
 		constants.HeaderContentType:    contentType,
-		constants.HeaderUserAgent:      constants.UserAgent,
 		"Origin":                       "https://ol.dhlottery.co.kr",
 		constants.HeaderReferer:        gamePageURL,
 		constants.HeaderXRequestedWith: constants.HeaderXRequestedWithValue,

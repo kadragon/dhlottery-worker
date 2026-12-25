@@ -19,8 +19,7 @@ var chargeInitURL = chargeInitURLBase + strconv.Itoa(constants.ChargeAmount)
 // initializeChargePage accesses the charge page without executing a payment.
 func initializeChargePage(client *httpclient.Client) bool {
 	resp, err := client.Fetch(chargeInitURL, httpclient.RequestOptions{
-		Method:  http.MethodGet,
-		Headers: map[string]string{constants.HeaderUserAgent: constants.UserAgent},
+		Method: http.MethodGet,
 	})
 	if err != nil {
 		logger.Error("Error initializing charge page", logger.Fields{

@@ -51,7 +51,6 @@ func siteJSONHeaders(referer string) map[string]string {
 	return map[string]string{
 		"Accept":                       "application/json, text/javascript, */*; q=0.01",
 		constants.HeaderContentType:    "application/json;charset=UTF-8",
-		constants.HeaderUserAgent:      constants.UserAgent,
 		constants.HeaderXRequestedWith: constants.HeaderXRequestedWithValue,
 		constants.HeaderReferer:        referer,
 		"ajax":                         "true",
@@ -125,8 +124,7 @@ func initSession(client *httpclient.Client) error {
 	resp, err := fetchWithRedirects(client, loginPageURL, httpclient.RequestOptions{
 		Method: http.MethodGet,
 		Headers: map[string]string{
-			"Accept-Charset":          "UTF-8",
-			constants.HeaderUserAgent: constants.UserAgent,
+			"Accept-Charset": "UTF-8",
 		},
 	}, "Session initialization", "AUTH_SESSION_INIT_ERROR")
 	if err != nil {
@@ -209,7 +207,6 @@ func login(client *httpclient.Client) error {
 		Method: http.MethodPost,
 		Headers: map[string]string{
 			constants.HeaderContentType: "application/x-www-form-urlencoded",
-			constants.HeaderUserAgent:   constants.UserAgent,
 			"Origin":                    "https://www.dhlottery.co.kr",
 			constants.HeaderReferer:     loginPageURL,
 			"Upgrade-Insecure-Requests": "1",
@@ -274,8 +271,7 @@ func completePasswordExpiryLogin(client *httpclient.Client, expiryURL string) er
 	if _, err := fetchWithRedirects(client, expiryURL, httpclient.RequestOptions{
 		Method: http.MethodGet,
 		Headers: map[string]string{
-			constants.HeaderUserAgent: constants.UserAgent,
-			constants.HeaderReferer:   loginPageURL,
+			constants.HeaderReferer: loginPageURL,
 		},
 	}, "Password expiry notice", "AUTH_PASSWORD_EXPIRY_ERROR"); err != nil {
 		return dherr.WrapAuth(err, "Password expiry notice")
@@ -315,8 +311,7 @@ func completePasswordExpiryLogin(client *httpclient.Client, expiryURL string) er
 	if _, err := fetchWithRedirects(client, loginSuccessURL, httpclient.RequestOptions{
 		Method: http.MethodGet,
 		Headers: map[string]string{
-			constants.HeaderUserAgent: constants.UserAgent,
-			constants.HeaderReferer:   expiryURL,
+			constants.HeaderReferer: expiryURL,
 		},
 	}, "Login finalization", "AUTH_SESSION_FINALIZE_ERROR"); err != nil {
 		return dherr.WrapAuth(err, "Login finalization")
