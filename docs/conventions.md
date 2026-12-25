@@ -4,7 +4,7 @@ Rules `gofmt`/`go vet` do NOT enforce — don't duplicate what tooling already c
 
 ## Error Handling
 
-- Use `dherr.Error` (via `dherr.New`/`NewAuth`/`NewPurchase`) for all domain errors. Never return a bare `errors.New`/`fmt.Errorf` from domain modules where a stable `Code` matters.
+- Use `dherr.Error` (via `dherr.New`/`NewAuth`) for all domain errors. Never return a bare `errors.New`/`fmt.Errorf` from domain modules where a stable `Code` matters.
 - Wrap unknown/external errors with `dherr.WrapAuth(err, context)` at authentication boundaries; use `dherr.New` for other domains.
 - **Silent swallowing is forbidden.** If a non-critical operation handles an error, it must log it via `internal/logger` and push a notification payload to the collector — never discard silently. (Go's `_ =` discard on a domain error is a smell; see the telegram credential read for the correct pattern.)
 

@@ -55,7 +55,7 @@ cmd/worker/main.go              ← GitHub Actions entry point (run() int)
 | `internal/notify/collector.go` | Collect payloads | `Collector` |
 | `internal/logger` | Logging | `Debug`/`Info`/`Warn`/`Error` (JSON line) |
 | `internal/env` | Env boundary | `Get`, `Validate` |
-| `internal/dherr` | Error types | `Error`, `New`/`NewAuth`/`NewPurchase`, `WrapAuth` |
+| `internal/dherr` | Error types | `Error`, `New`/`NewAuth`, `WrapAuth` |
 | `internal/format` | Formatting | `KoreanNumber`, `Currency` |
 | `internal/datekst` | Date helpers | KST date utilities |
 | `internal/constants` | Business constants | Amounts, counts, User-Agent |

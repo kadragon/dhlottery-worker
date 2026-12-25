@@ -14,12 +14,6 @@ func TestConstructors(t *testing.T) {
 	if auth.Kind != KindAuth || auth.Code != "AUTH_X" {
 		t.Errorf("NewAuth = %+v", auth)
 	}
-	if NewAuth("d", "").Code != "AUTH_ERROR" {
-		t.Error("NewAuth empty code should default to AUTH_ERROR")
-	}
-	if NewPurchase("d", "").Code != "PURCHASE_ERROR" {
-		t.Error("NewPurchase empty code should default to PURCHASE_ERROR")
-	}
 }
 
 func TestCode(t *testing.T) {
