@@ -24,7 +24,7 @@ type smokeClient interface {
 	Login() error
 	GetAccountInfo() (dhlottery.AccountInfo, error)
 	CheckWinning(time.Time) ([]dhlottery.WinningResult, bool)
-	AggregateLedgerIncremental(startDate string, now time.Time, prev *checkpoint.Checkpoint) (dhlottery.LedgerSummary, *checkpoint.Checkpoint, bool)
+	AggregateLedgerIncremental(now time.Time, prev *checkpoint.Checkpoint) (dhlottery.LedgerSummary, *checkpoint.Checkpoint, bool)
 	Collector() *notify.Collector
 }
 
@@ -83,9 +83,9 @@ func defaultRunChecks() int {
 	}
 
 	fmt.Println("\n== 4) AggregateLedgerIncremental (production path, no checkpoint → full scan; lifetime cumulative — verify vs real account) ==")
-	startDate := dhlottery.LedgerStartDate()
+	startDate := dhlottery.LedgerStartDate() // for the output; the ledger reads its own
 	now := nowFn()
-	s, next, ok := c.AggregateLedgerIncremental(startDate, now, nil)
+	s, next, ok := c.AggregateLedgerIncremental(now, nil)
 	if !ok {
 		fmt.Printf("  ❌ ledger aggregate lookup failed (start=%s)\n", startDate)
 	} else {
@@ -135,11 +135,11 @@ func compareResume(c smokeClient, startDate string, now time.Time, full dhlotter
 		return 1
 	}
 	fmt.Printf("  checkpoint start=%s through=%s\n", prev.Start, prev.Through)
-	if !checkpointResumable(prev, startDate, now) {
+	if !checkpointResumable(prev, now) {
 		fmt.Printf("  ❌ checkpoint not resumable for start=%s (start mismatch or through past the settled cutoff)\n", startDate)
 		return 1
 	}
-	inc, _, ok := c.AggregateLedgerIncremental(startDate, now, prev)
+	inc, _, ok := c.AggregateLedgerIncremental(now, prev)
 	if !ok {
 		fmt.Println("  ❌ incremental aggregate lookup failed")
 		return 1

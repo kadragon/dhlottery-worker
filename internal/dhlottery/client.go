@@ -56,9 +56,10 @@ func (c *Client) CheckWinning(now time.Time) ([]WinningResult, bool) {
 	return checkWinning(c.http, now)
 }
 
-// AggregateLedgerIncremental computes lifetime purchase and winning totals,
-// resuming from prev (a stored checkpoint, may be nil) and returning the
-// checkpoint to persist (nil when nothing settled yet or ok is false).
-func (c *Client) AggregateLedgerIncremental(startDate string, now time.Time, prev *checkpoint.Checkpoint) (LedgerSummary, *checkpoint.Checkpoint, bool) {
-	return aggregateLedgerIncremental(c.http, startDate, now, prev)
+// AggregateLedgerIncremental computes lifetime purchase and winning totals since
+// LedgerStartDate, resuming from prev (a stored checkpoint, may be nil) and
+// returning the checkpoint to persist (nil when nothing settled yet or ok is
+// false).
+func (c *Client) AggregateLedgerIncremental(now time.Time, prev *checkpoint.Checkpoint) (LedgerSummary, *checkpoint.Checkpoint, bool) {
+	return aggregateLedgerIncremental(c.http, LedgerStartDate(), now, prev)
 }

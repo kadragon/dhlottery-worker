@@ -26,7 +26,6 @@ type fakeClient struct {
 	winsFailed   bool
 	summary      dhlottery.LedgerSummary
 	summaryOK    bool
-	aggStartDate string
 	aggPrev      *checkpoint.Checkpoint
 	aggPrevs     []*checkpoint.Checkpoint
 	aggNext      *checkpoint.Checkpoint
@@ -70,9 +69,8 @@ func (f *fakeClient) CheckWinning(time.Time) ([]dhlottery.WinningResult, bool) {
 	f.checkWinning++
 	return f.wins, !f.winsFailed
 }
-func (f *fakeClient) AggregateLedgerIncremental(startDate string, _ time.Time, prev *checkpoint.Checkpoint) (dhlottery.LedgerSummary, *checkpoint.Checkpoint, bool) {
+func (f *fakeClient) AggregateLedgerIncremental(_ time.Time, prev *checkpoint.Checkpoint) (dhlottery.LedgerSummary, *checkpoint.Checkpoint, bool) {
 	f.aggregate++
-	f.aggStartDate = startDate
 	f.aggPrev = prev
 	f.aggPrevs = append(f.aggPrevs, prev)
 	if prev == nil && f.failFullScan {
@@ -101,7 +99,6 @@ func installSend(t *testing.T, result bool) *sendCapture {
 }
 
 func TestRunWorkflowComplete(t *testing.T) {
-	t.Setenv("LEDGER_START_DATE", "")
 	cap := installSend(t, true)
 	f := newFake()
 
@@ -120,9 +117,6 @@ func TestRunWorkflowComplete(t *testing.T) {
 	}
 	if f.aggregate != 1 {
 		t.Errorf("AggregateLedgerIncremental calls = %d, want 1", f.aggregate)
-	}
-	if f.aggStartDate != constants.DefaultLedgerStartDate {
-		t.Errorf("AggregateLedgerIncremental startDate = %q, want %q", f.aggStartDate, constants.DefaultLedgerStartDate)
 	}
 	// Settlement is always added now, so a combined send always fires.
 	if cap.calls != 1 {

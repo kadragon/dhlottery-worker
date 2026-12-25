@@ -75,7 +75,8 @@ func TestClientAggregateLedgerFullScan(t *testing.T) {
 		testutil.StubResponse{Status: 200, Body: ledgerFixture(t)},
 		testutil.StubResponse{Status: 200, Body: `{"data":{"total":0,"list":[]}}`},
 	))
-	s, next, ok := c.AggregateLedgerIncremental("20260401", parseTime(t, "2026-06-08T10:00:00+09:00"), nil)
+	t.Setenv("LEDGER_START_DATE", "20260401")
+	s, next, ok := c.AggregateLedgerIncremental(parseTime(t, "2026-06-08T10:00:00+09:00"), nil)
 	if !ok || s.CumulativePurchase != 14000 || s.CumulativeWinning != 2001005000 {
 		t.Errorf("full scan = %+v, ok=%v", s, ok)
 	}
@@ -89,9 +90,45 @@ func TestClientAggregateLedgerIncremental(t *testing.T) {
 		Status: 200,
 		Body:   ledgerFixture(t),
 	}))
-	s, next, ok := c.AggregateLedgerIncremental("20260601", parseTime(t, "2026-06-08T10:00:00+09:00"), nil)
+	t.Setenv("LEDGER_START_DATE", "20260601")
+	s, next, ok := c.AggregateLedgerIncremental(parseTime(t, "2026-06-08T10:00:00+09:00"), nil)
 	if !ok || next != nil || s.CumulativePurchase != 14000 {
 		t.Errorf("AggregateLedgerIncremental = %+v, next=%+v, ok=%v", s, next, ok)
+	}
+}
+
+// The ledger is read from LEDGER_START_DATE, or from the default without it. A
+// malformed value fails the scan before any request.
+func TestClientAggregateLedgerStartDate(t *testing.T) {
+	now := parseTime(t, "2026-06-08T10:00:00+09:00")
+	for name, tc := range map[string]struct {
+		env    string
+		oldest string // srchStrDt of the last, oldest window; "" when the scan fails
+	}{
+		"set":       {"2026-03-03", "20260303"},
+		"default":   {"", "20200101"},
+		"malformed": {"foo", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("LEDGER_START_DATE", tc.env)
+			stub := &testutil.StubDoer{Handler: testutil.Sequence(testutil.JSON(`{"data":{"total":0,"list":[]}}`))}
+			c := &Client{http: httpclient.NewWithDoer(stub), collector: &notify.Collector{}}
+
+			_, _, ok := c.AggregateLedgerIncremental(now, nil)
+
+			if ok != (tc.oldest != "") {
+				t.Fatalf("ok = %v, want %v", ok, !ok)
+			}
+			oldest := ""
+			for _, w := range windowsOf(t, stub) {
+				if oldest == "" || w[0] < oldest {
+					oldest = w[0]
+				}
+			}
+			if oldest != tc.oldest {
+				t.Errorf("oldest window start = %q, want %q", oldest, tc.oldest)
+			}
+		})
 	}
 }
 
