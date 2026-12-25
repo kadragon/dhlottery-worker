@@ -86,7 +86,7 @@ func TestFormatMessageDetailsAndEmoji(t *testing.T) {
 		}})
 		var body telegramMessage
 		json.Unmarshal([]byte(stub.Requests[0].Body), &body)
-		if want := c.emoji + " **T**\n\nM\n\n- 회차: 1145회\n- Game\\_Count: 5"; body.Text != want {
+		if want := c.emoji + " *T*\n\nM\n\n- 회차: 1145회\n- Game\\_Count: 5"; body.Text != want {
 			t.Errorf("type %s: text = %q, want %q", c.typ, body.Text, want)
 		}
 	}

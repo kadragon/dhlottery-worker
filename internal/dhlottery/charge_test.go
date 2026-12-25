@@ -82,7 +82,7 @@ func TestCheckDepositInsufficientWarns(t *testing.T) {
 		t.Errorf("charge UA = %q", ua)
 	}
 
-	assertMessage(t, col, "⚠️ **예치금 부족**\n\n"+
+	assertMessage(t, col, "⚠️ *예치금 부족*\n\n"+
 		"잔액이 부족하여 로또 구매를 진행할 수 없습니다. 입금 후 다음 스케줄에서 재시도됩니다.\n\n"+
 		"- Current Balance: 4,000원\n- Minimum Required: 5,000원\n- Charge Amount: 50,000원")
 }
@@ -102,7 +102,7 @@ func TestCheckDepositChargeInitFailure(t *testing.T) {
 	if err != nil || ok {
 		t.Fatalf("ok=%v err=%v", ok, err)
 	}
-	assertMessage(t, col, "❌ **충전 초기화 실패**\n\n"+
+	assertMessage(t, col, "❌ *충전 초기화 실패*\n\n"+
 		"충전 페이지 초기화에 실패했습니다. 수동으로 입금해주세요.\n\n"+
 		"- Current Balance: 3,000원\n- Minimum Required: 5,000원")
 }
