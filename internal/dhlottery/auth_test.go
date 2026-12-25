@@ -1,6 +1,7 @@
 package dhlottery
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -288,5 +289,56 @@ func TestLoginInvalidRsaResponse(t *testing.T) {
 	err := login(client)
 	if err == nil || dherr.Code(err) != "AUTH_RSA_KEY_ERROR" {
 		t.Errorf("expected AUTH_RSA_KEY_ERROR, got %v", err)
+	}
+}
+
+// Every step of a login names itself in the error of a failed request, and keeps
+// its own code for a bad status.
+func TestLoginStepFailures(t *testing.T) {
+	steps := []struct {
+		name, statusCode string
+		ok               testutil.StubResponse
+	}{
+		{"Session initialization", "AUTH_SESSION_INIT_ERROR", sessionResp()},
+		{"RSA key fetch", "AUTH_RSA_KEY_ERROR", rsaResp()},
+		{"Login", "AUTH_UNEXPECTED_RESPONSE", pswdExpiryRedirectResp()},
+		{"Password expiry notice", "AUTH_PASSWORD_EXPIRY_ERROR", testutil.StubResponse{Status: 200}},
+		{"Password change deferral", "AUTH_PASSWORD_EXPIRY_ERROR", testutil.JSON(`{"data":{"resultCnt":1}}`)},
+		{"Login finalization", "AUTH_SESSION_FINALIZE_ERROR", testutil.StubResponse{Status: 200}},
+	}
+	for i, step := range steps {
+		run := func(t *testing.T, failure testutil.StubResponse, failErr error) *dherr.Error {
+			t.Helper()
+			client, stub := authClient(t, func(call int, _ testutil.RecordedRequest) (testutil.StubResponse, error) {
+				if call == i {
+					return failure, failErr
+				}
+				return steps[call].ok, nil
+			})
+			var got *dherr.Error
+			if err := login(client); !errors.As(err, &got) || got.Kind != dherr.KindAuth {
+				t.Fatalf("login = %v, want an auth error", err)
+			}
+			if len(stub.Requests) != i+1 {
+				t.Errorf("requests = %d, want the login to stop at %d", len(stub.Requests), i+1)
+			}
+			return got
+		}
+		t.Run(step.name+" transport error", func(t *testing.T) {
+			got := run(t, testutil.StubResponse{}, errors.New("connection reset"))
+			if got.Message != step.name+" failed: connection reset" || got.Code != "AUTH_NETWORK_ERROR" {
+				t.Errorf("error = %q (%s)", got.Message, got.Code)
+			}
+		})
+		t.Run(step.name+" status 500", func(t *testing.T) {
+			got := run(t, testutil.StubResponse{Status: 500}, nil)
+			want := step.name + " failed with status 500"
+			if step.name == "Login" {
+				want = `Unexpected login response (status 500, location "")`
+			}
+			if got.Message != want || got.Code != step.statusCode {
+				t.Errorf("error = %q (%s), want %q (%s)", got.Message, got.Code, want, step.statusCode)
+			}
+		})
 	}
 }
