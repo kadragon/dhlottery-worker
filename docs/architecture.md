@@ -86,7 +86,7 @@ adversarial TS-vs-Go diff review:
 
 ## Business Rules
 
-- **Minimum balance**: 5,000 KRW (5 games × 1,000 KRW). If insufficient: charge init + warning; purchase skipped.
+- **Minimum balance**: 10,000 KRW (`WeeklyCombinedRequiredBalance`: lotto 5,000 + pension reserve 5,000). If insufficient: charge init + warning; both purchases skipped.
 - **Purchase**: 5 auto-pick games, 5,000 KRW total. Atomic — partial purchase not allowed.
 - **Winning check**: Previous week (Mon–Sun, KST). Any win (lotto + pension), detected on `ltWnAmt > 0`, triggers a Telegram alert.
 - **Pension reserve**: Next week's round, auto-reserved (el.dhlottery.co.kr).

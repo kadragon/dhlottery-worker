@@ -117,7 +117,7 @@ GitHub Actions로 자동 실행됩니다.
 2. **RSA 키 조회** → GET `/login/selectRsaModulus.do`
 3. **인증** → POST `/login/securityLoginCheck.do` (RSA 암호화 로그인)
 4. **계정 조회** → 잔액 `/mypage/selectUserMndp.do`, 회차 `/lt645/selectThsLt645Info.do`
-5. **잔액 확인** → 최소 잔액(5,000원) 확인
+5. **잔액 확인** → 최소 잔액(10,000원) 확인
 6. **로또 구매** → `/olotto/game/egovUserReadySocket.json` → `/olotto/game/execBuy.do`
 7. **연금복권 예약** → 다음 주 연금복권720+ 자동 예약 구매
 8. **당첨 확인** → `/myPage.do?method=lottoBuyList`
@@ -125,7 +125,7 @@ GitHub Actions로 자동 실행됩니다.
 
 ## 비즈니스 규칙
 
-- **최소 잔액**: 5,000원 (로또 5게임 × 1,000원)
+- **최소 잔액**: 10,000원 (로또 5게임 5,000원 + 연금복권 예약 5,000원)
 - **로또 구매 방식**: 자동 번호 생성 (genType "0")
 - **연금복권720+**: 다음 주 회차 자동 예약, 별도 EL 예치금 사용
 - **당첨 확인 범위**: 이전 주(월~일, KST), 1등만 알림
