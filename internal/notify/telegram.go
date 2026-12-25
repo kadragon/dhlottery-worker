@@ -56,7 +56,7 @@ func typeEmoji(t Type) string {
 
 func formatMessage(p Payload) string {
 	lines := []string{
-		typeEmoji(p.Type) + " **" + escapeMarkdown(p.Title) + "**",
+		typeEmoji(p.Type) + " *" + escapeMarkdown(p.Title) + "*",
 		"",
 		escapeMarkdown(p.Message),
 	}
