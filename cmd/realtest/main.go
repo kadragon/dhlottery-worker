@@ -121,7 +121,7 @@ func defaultRunChecks() int {
 // resumed (the comparison would then be a second full scan). Skips (0) when
 // the gist is unconfigured or the full scan itself failed.
 func compareResume(c smokeClient, startDate string, now time.Time, full dhlottery.LedgerSummary, fullOK bool) int {
-	if !gistConfigured() {
+	if !checkpoint.Configured() {
 		fmt.Println("  ⏭️  skipped — GIST_TOKEN/GIST_ID unset")
 		return 0
 	}
@@ -152,11 +152,4 @@ func compareResume(c smokeClient, startDate string, now time.Time, full dhlotter
 	}
 	fmt.Println("  ✅ incremental totals match the full scan")
 	return 0
-}
-
-// gistConfigured reports whether both gist credentials are set.
-func gistConfigured() bool {
-	_, tokenErr := env.Get("GIST_TOKEN")
-	_, idErr := env.Get("GIST_ID")
-	return tokenErr == nil && idErr == nil
 }
