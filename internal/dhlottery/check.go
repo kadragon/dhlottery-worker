@@ -61,39 +61,36 @@ type ledgerPage struct {
 	List  []ledgerRow `json:"list"`
 }
 
-// ledgerRow is one purchase/winning record. LtWnAmt distinguishes the three
-// states: nil = not yet drawn, 0 = lost, > 0 = won.
+// ledgerRow is one purchase/winning record. A null ltWnAmt or wnRnk reads as 0.
 type ledgerRow struct {
-	LtGdsCd    string `json:"ltGdsCd"`
-	LtGdsNm    string `json:"ltGdsNm"`
-	LtEpsd     int    `json:"ltEpsd"`
-	LtWnResult string `json:"ltWnResult"`
-	LtWnAmt    *int   `json:"ltWnAmt"`
-	WnRnk      *int   `json:"wnRnk"`
-	EpsdRflDt  string `json:"epsdRflDt"`
-	PrchsQty   int    `json:"prchsQty"`
+	LtGdsNm   string `json:"ltGdsNm"`
+	LtEpsd    int    `json:"ltEpsd"`
+	LtWnAmt   int    `json:"ltWnAmt"`
+	WnRnk     int    `json:"wnRnk"`
+	EpsdRflDt string `json:"epsdRflDt"`
+	PrchsQty  int    `json:"prchsQty"`
 }
 
-// extractWins keeps rows with a positive win amount. A nil LtWnAmt (undrawn) or
-// zero (lost) is skipped, so a win is detected on LtWnAmt > 0 rather than on
-// wnRnk — whose encoding for winning rows is not observable from lost/undrawn
-// data, and which is therefore unsafe to gate the notification on.
+// prize returns the amount won in KRW, or 0 for a row that lost (ltWnAmt 0) or
+// is not drawn yet (null). A win is a prize above 0, not a wnRnk: how the site
+// encodes wnRnk on winning rows cannot be seen in lost and undrawn ones.
+func (r ledgerRow) prize() int {
+	return max(r.LtWnAmt, 0)
+}
+
+// extractWins returns the winning rows.
 func extractWins(rows []ledgerRow) []WinningResult {
 	var wins []WinningResult
 	for _, row := range rows {
-		if row.LtWnAmt == nil || *row.LtWnAmt <= 0 {
+		prize := row.prize()
+		if prize == 0 {
 			continue
-		}
-		rank := 0
-		if row.WnRnk != nil {
-			rank = *row.WnRnk
 		}
 		wins = append(wins, WinningResult{
 			RoundNumber: row.LtEpsd,
-			Rank:        rank,
-			PrizeAmount: *row.LtWnAmt,
+			Rank:        row.WnRnk,
+			PrizeAmount: prize,
 			Product:     row.LtGdsNm,
-			WinResult:   row.LtWnResult,
 		})
 	}
 	return wins
@@ -173,11 +170,11 @@ func aggregateLedgerIncremental(client *httpclient.Client, startDate string, now
 		return LedgerSummary{}, nil, true // start in the future: genuinely nothing to sum
 	}
 
-	from := start
+	from := start // the first day not summed yet
 	var purchase, winning int
-	var base *checkpoint.Checkpoint
+	var next *checkpoint.Checkpoint
 	if through, ok := resumableThrough(prev, start, settled); ok {
-		base = prev
+		next = prev
 		from = datekst.AddDaysToYmd(through, 1)
 		purchase, winning = prev.Purchase, prev.Winning
 	} else if prev != nil {
@@ -186,8 +183,7 @@ func aggregateLedgerIncremental(client *httpclient.Client, startDate string, now
 		})
 	}
 
-	next := base
-	if settled >= start && from <= settled {
+	if from <= settled {
 		p, w, ok := sumRange(client, from, settled)
 		if !ok {
 			return LedgerSummary{}, nil, false
@@ -206,8 +202,6 @@ func aggregateLedgerIncremental(client *httpclient.Client, startDate string, now
 				Winning:  winning,
 			}
 		}
-	}
-	if settled >= from {
 		from = datekst.AddDaysToYmd(settled, 1)
 	}
 
@@ -295,9 +289,7 @@ func sumRange(client *httpclient.Client, start, end string) (purchase, winning i
 		}
 		for _, row := range rows {
 			purchase += row.PrchsQty * constants.CostPerGame
-			if row.LtWnAmt != nil && *row.LtWnAmt > 0 {
-				winning += *row.LtWnAmt
-			}
+			winning += row.prize()
 		}
 
 		if winStart <= start {

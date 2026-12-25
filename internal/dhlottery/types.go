@@ -8,14 +8,6 @@ type AccountInfo struct {
 	CurrentRound int
 }
 
-// PurchaseReadyResponse is the payload from /egovUserReadySocket.json.
-type PurchaseReadyResponse struct {
-	DirectYN  string `json:"direct_yn"`
-	ReadyIP   string `json:"ready_ip"`
-	ReadyTime string `json:"ready_time"`
-	ReadyCnt  string `json:"ready_cnt"`
-}
-
 // gameSelection is one game in the execBuy param array. ArrGameChoiceNum is a
 // nil slice so it marshals to JSON null for auto-generated games.
 type gameSelection struct {
@@ -26,8 +18,7 @@ type gameSelection struct {
 
 // purchaseResult is the execBuy.do response.
 type purchaseResult struct {
-	LoginYN string `json:"loginYn"`
-	Result  struct {
+	Result struct {
 		ResultCode string `json:"resultCode"`
 		ResultMsg  string `json:"resultMsg"`
 	} `json:"result"`
@@ -40,7 +31,6 @@ type WinningResult struct {
 	Rank        int
 	PrizeAmount int
 	Product     string
-	WinResult   string
 }
 
 // LedgerSummary is the lifetime aggregate recomputed from the full ledger:
@@ -90,6 +80,5 @@ type elCheckMyReserveResponse struct {
 
 type elAddMyReserveResponse struct {
 	elResultBase
-	ReserveOrderNo   string `json:"reserveOrderNo"`
-	ReserveOrderDate string `json:"reserveOrderDate"`
+	ReserveOrderNo string `json:"reserveOrderNo"`
 }

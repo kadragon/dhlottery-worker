@@ -34,25 +34,29 @@ func buyAjaxHeaders(contentType string) map[string]string {
 	}
 }
 
-func preparePurchase(client *httpclient.Client) (PurchaseReadyResponse, error) {
-	var ready PurchaseReadyResponse
+// preparePurchase makes the pre-purchase handshake and returns the server the
+// purchase must name.
+func preparePurchase(client *httpclient.Client) (readyIP string, err error) {
 	resp, err := client.Fetch(buyBaseURL+"/egovUserReadySocket.json", httpclient.RequestOptions{
 		Method:  http.MethodPost,
 		Headers: buyAjaxHeaders("application/json; charset=UTF-8"),
 	})
 	if err != nil {
-		return ready, err
+		return "", err
 	}
 	if resp.Status != 200 {
-		return ready, dherr.New("Purchase ready failed: "+strconv.Itoa(resp.Status), "PURCHASE_READY_FAILED")
+		return "", dherr.New("Purchase ready failed: "+strconv.Itoa(resp.Status), "PURCHASE_READY_FAILED")
+	}
+	var ready struct {
+		IP string `json:"ready_ip"`
 	}
 	if err := resp.JSON(&ready); err != nil {
-		return ready, err
+		return "", err
 	}
-	return ready, nil
+	return ready.IP, nil
 }
 
-func executePurchase(client *httpclient.Client, ready PurchaseReadyResponse, roundNumber int, now time.Time) (purchaseResult, error) {
+func executePurchase(client *httpclient.Client, readyIP string, roundNumber int, now time.Time) (purchaseResult, error) {
 	var result purchaseResult
 
 	drawDate := datekst.NextSaturdayKst(now)
@@ -69,7 +73,7 @@ func executePurchase(client *httpclient.Client, ready PurchaseReadyResponse, rou
 
 	params := url.Values{}
 	params.Set("round", strconv.Itoa(roundNumber))
-	params.Set("direct", ready.ReadyIP)
+	params.Set("direct", readyIP)
 	params.Set("nBuyAmount", strconv.Itoa(constants.TotalPurchaseCost))
 	params.Set("param", string(gamesJSON))
 	params.Set("gameCnt", strconv.Itoa(constants.GamesPerPurchase))
@@ -78,7 +82,7 @@ func executePurchase(client *httpclient.Client, ready PurchaseReadyResponse, rou
 	params.Set("WAMT_PAY_TLMT_END_DT", formatDateWithSlashes(payLimitDate))
 
 	logger.Debug("Purchase parameters", logger.Fields{
-		logger.FieldModule: "buy", "round": roundNumber, "direct": ready.ReadyIP,
+		logger.FieldModule: "buy", "round": roundNumber, "direct": readyIP,
 		"nBuyAmount": constants.TotalPurchaseCost, "gameCnt": constants.GamesPerPurchase,
 	})
 
@@ -113,12 +117,12 @@ func purchaseLottery(client *httpclient.Client, now time.Time, collector *notify
 	}
 	roundNumber := info.CurrentRound
 
-	ready, err := preparePurchase(client)
+	readyIP, err := preparePurchase(client)
 	if err != nil {
 		return purchaseFailure(err, collector)
 	}
 
-	result, err := executePurchase(client, ready, roundNumber, now)
+	result, err := executePurchase(client, readyIP, roundNumber, now)
 	if err != nil {
 		return purchaseFailure(err, collector)
 	}

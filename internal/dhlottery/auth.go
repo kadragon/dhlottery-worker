@@ -150,8 +150,6 @@ func fetchRsaKey(client *httpclient.Client) (modulus, exponent string, err error
 	}
 
 	var data struct {
-		Code string `json:"code"`
-		Msg  string `json:"msg"`
 		Data struct {
 			RsaModulus     string `json:"rsaModulus"`
 			PublicExponent string `json:"publicExponent"`
