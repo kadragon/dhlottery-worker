@@ -123,12 +123,12 @@ func sendTelegramMessage(text string) bool {
 		if err != nil {
 			if !final {
 				logger.Warn("Telegram send failed, retrying", logger.Fields{
-					logger.FieldEvent: "telegram_retry_attempt", "attempt": i + 1, "error": err.Error(),
+					logger.FieldEvent: "telegram_retry_attempt", "attempt": i + 1, logger.FieldError: err.Error(),
 				})
 				return true, 0
 			}
 			logger.Error("Failed to send Telegram notification", logger.Fields{
-				logger.FieldEvent: failureEvent, "error": err.Error(),
+				logger.FieldEvent: failureEvent, logger.FieldError: err.Error(),
 			})
 			return false, 0
 		}
@@ -144,20 +144,20 @@ func sendTelegramMessage(text string) bool {
 		if httpclient.TransientStatus(status) {
 			if !final {
 				logger.Warn("Telegram API error, retrying", logger.Fields{
-					logger.FieldEvent: "telegram_retry_attempt", "attempt": i + 1, "status": status,
+					logger.FieldEvent: "telegram_retry_attempt", "attempt": i + 1, logger.FieldStatus: status,
 				})
 				return true, 0
 			}
 			logger.Error("Telegram notification failed after retries", logger.Fields{
 				logger.FieldEvent: "telegram_final_failure", "failureEvent": failureEvent,
-				"attempts": maxAttempts, "status": status,
+				"attempts": maxAttempts, logger.FieldStatus: status,
 			})
 			return false, 0
 		}
 
 		// Permanent client error.
 		logger.Error("Telegram API error", logger.Fields{
-			logger.FieldEvent: "telegram_api_error", "status": status,
+			logger.FieldEvent: "telegram_api_error", logger.FieldStatus: status,
 		})
 		return false, 0
 	})

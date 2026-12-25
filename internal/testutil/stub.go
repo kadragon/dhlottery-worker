@@ -1,4 +1,5 @@
-// Package testutil provides a recording, programmable HTTP Doer for tests.
+// Package testutil provides a recording, programmable HTTP Doer and log capture
+// for tests.
 package testutil
 
 import (

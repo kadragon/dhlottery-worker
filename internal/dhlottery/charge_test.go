@@ -12,6 +12,10 @@ import (
 	"github.com/kadragon/dhlottery-worker/internal/testutil"
 )
 
+// requiredDeposit is the threshold these tests pass to checkDeposit. The
+// workflow passes its own.
+const requiredDeposit = 5000
+
 func balanceJSON(amount int) string {
 	return fmt.Sprintf(`{"data":{"userMndp":{"crntEntrsAmt":%d}}}`, amount)
 }
@@ -37,10 +41,10 @@ func kbankRequests(stub *testutil.StubDoer) []testutil.RecordedRequest {
 }
 
 func TestCheckDepositSufficient(t *testing.T) {
-	for _, balance := range []int{constants.MinDepositAmount, 50000} {
+	for _, balance := range []int{requiredDeposit, 50000} {
 		client, stub := chargeClient(balance, 200)
 		col := &notify.Collector{}
-		ok, err := checkDeposit(client, constants.MinDepositAmount, col)
+		ok, err := checkDeposit(client, requiredDeposit, col)
 		if err != nil || !ok {
 			t.Fatalf("balance %d: ok=%v err=%v", balance, ok, err)
 		}
@@ -56,7 +60,7 @@ func TestCheckDepositSufficient(t *testing.T) {
 func TestCheckDepositInsufficientWarns(t *testing.T) {
 	client, stub := chargeClient(4000, 200)
 	col := &notify.Collector{}
-	ok, err := checkDeposit(client, constants.MinDepositAmount, col)
+	ok, err := checkDeposit(client, requiredDeposit, col)
 	if err != nil || ok {
 		t.Fatalf("ok=%v err=%v", ok, err)
 	}
@@ -99,7 +103,7 @@ func TestCheckDepositInsufficientWarns(t *testing.T) {
 
 func TestCheckDepositZeroBalance(t *testing.T) {
 	client, _ := chargeClient(0, 200)
-	ok, err := checkDeposit(client, constants.MinDepositAmount, &notify.Collector{})
+	ok, err := checkDeposit(client, requiredDeposit, &notify.Collector{})
 	if err != nil || ok {
 		t.Errorf("ok=%v err=%v", ok, err)
 	}
@@ -108,7 +112,7 @@ func TestCheckDepositZeroBalance(t *testing.T) {
 func TestCheckDepositChargeInitFailure(t *testing.T) {
 	client, _ := chargeClient(3000, 500)
 	col := &notify.Collector{}
-	ok, err := checkDeposit(client, constants.MinDepositAmount, col)
+	ok, err := checkDeposit(client, requiredDeposit, col)
 	if err != nil || ok {
 		t.Fatalf("ok=%v err=%v", ok, err)
 	}
@@ -143,7 +147,7 @@ func TestCheckDepositCustomThresholdWarn(t *testing.T) {
 func TestCheckDepositAccountFetchError(t *testing.T) {
 	client := accountClient(testutil.Sequence(testutil.StubResponse{Status: 500, Body: "err"}))
 	col := &notify.Collector{}
-	_, err := checkDeposit(client, constants.MinDepositAmount, col)
+	_, err := checkDeposit(client, requiredDeposit, col)
 	if err == nil {
 		t.Error("expected error to propagate (fail-safe)")
 	}

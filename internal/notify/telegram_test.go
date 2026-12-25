@@ -1,12 +1,11 @@
 package notify
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
-	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -120,10 +119,15 @@ func TestPermanent401NoRetry(t *testing.T) {
 	}
 }
 
+// retryLog is the log entry of a failed attempt that is tried again.
+func retryLog(attempt float64, message, reasonField string, reason any) map[string]any {
+	return map[string]any{
+		"level": "warn", "message": message, logger.FieldEvent: "telegram_retry_attempt", "attempt": attempt, reasonField: reason,
+	}
+}
+
 func TestNetworkErrorRetriesThenFails(t *testing.T) {
-	var errBuf bytes.Buffer
-	logger.SetWriters(os.Stdout, &errBuf)
-	defer logger.SetWriters(os.Stdout, os.Stderr)
+	logs := testutil.CaptureLogs(t)
 
 	stub := installDoer(t, func(int, testutil.RecordedRequest) (testutil.StubResponse, error) {
 		return testutil.StubResponse{}, errors.New("Network error")
@@ -134,8 +138,13 @@ func TestNetworkErrorRetriesThenFails(t *testing.T) {
 	if len(stub.Requests) != 3 {
 		t.Errorf("expected 3 attempts (1+2 retries), got %d", len(stub.Requests))
 	}
-	if !strings.Contains(errBuf.String(), "telegram_combined_send_failed") {
-		t.Errorf("expected failure log, got %q", errBuf.String())
+	want := []map[string]any{
+		retryLog(1, "Telegram send failed, retrying", logger.FieldError, "Network error"),
+		retryLog(2, "Telegram send failed, retrying", logger.FieldError, "Network error"),
+		{"level": "error", "message": "Failed to send Telegram notification", logger.FieldEvent: "telegram_combined_send_failed", logger.FieldError: "Network error"},
+	}
+	if got := logs.Entries(t); !reflect.DeepEqual(got, want) {
+		t.Errorf("logs = %v\nwant   %v", got, want)
 	}
 }
 
@@ -148,9 +157,7 @@ func TestSendErrorOmitsRequestURL(t *testing.T) {
 		"request build error": {token + "\x7f", "invalid control character"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			var logged bytes.Buffer
-			logger.SetWriters(&logged, &logged)
-			t.Cleanup(func() { logger.SetWriters(os.Stdout, os.Stderr) })
+			logged := testutil.CaptureLogs(t)
 			installDoer(t, func(_ int, req testutil.RecordedRequest) (testutil.StubResponse, error) {
 				// A real *http.Client wraps transport failures this way.
 				return testutil.StubResponse{}, &url.Error{Op: "Post", URL: req.URL, Err: errors.New("dial tcp: timeout")}
@@ -171,19 +178,18 @@ func TestSendErrorOmitsRequestURL(t *testing.T) {
 }
 
 func TestRetryLogsOneBasedAttempt(t *testing.T) {
-	var errBuf bytes.Buffer
-	logger.SetWriters(os.Stdout, &errBuf)
-	defer logger.SetWriters(os.Stdout, os.Stderr)
+	logs := testutil.CaptureLogs(t)
 
 	installDoer(t, testutil.Sequence(statusResp(500)))
 	SendCombinedNotification([]Payload{Payload{Type: Error, Title: "T", Message: "M"}})
-	for _, want := range []string{`"attempt":1`, `"attempt":2`} {
-		if !strings.Contains(errBuf.String(), want) {
-			t.Errorf("retry log missing %s, got %q", want, errBuf.String())
-		}
+	want := []map[string]any{
+		retryLog(1, "Telegram API error, retrying", logger.FieldStatus, 500.0),
+		retryLog(2, "Telegram API error, retrying", logger.FieldStatus, 500.0),
+		{"level": "error", "message": "Telegram notification failed after retries", logger.FieldEvent: "telegram_final_failure",
+			"failureEvent": "telegram_combined_send_failed", "attempts": 3.0, logger.FieldStatus: 500.0},
 	}
-	if strings.Contains(errBuf.String(), `"attempt":3`) {
-		t.Errorf("final attempt must not log a retry, got %q", errBuf.String())
+	if got := logs.Entries(t); !reflect.DeepEqual(got, want) {
+		t.Errorf("logs = %v\nwant   %v", got, want)
 	}
 }
 

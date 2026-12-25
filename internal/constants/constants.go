@@ -2,10 +2,6 @@
 package constants
 
 const (
-	// MinDepositAmount is the minimum deposit required for a lottery purchase
-	// (5 games x 1,000 KRW = 5,000 KRW, no safety buffer).
-	MinDepositAmount = 5000
-
 	// ChargeAmount is the manual deposit (charge) amount in KRW.
 	ChargeAmount = 50000
 
