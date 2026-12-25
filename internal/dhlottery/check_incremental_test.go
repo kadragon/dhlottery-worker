@@ -259,7 +259,8 @@ func TestCheckpointResumable(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			if got := CheckpointResumable(tc.cp, tc.start, now); got != tc.want {
+			t.Setenv("LEDGER_START_DATE", tc.start)
+			if got := CheckpointResumable(tc.cp, now); got != tc.want {
 				t.Errorf("CheckpointResumable = %v, want %v", got, tc.want)
 			}
 		})

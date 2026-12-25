@@ -243,8 +243,8 @@ func verifyDeposit(client *httpclient.Client, targetRound int) (int, error) {
 			Message: "연금복권 예약에 필요한 예치금이 부족하여 예약을 건너뜁니다.",
 			Details: []notify.KV{
 				{Key: detailTargetRound, Value: fmt.Sprintf("%d회", targetRound)},
-				{Key: "필요금액", Value: format.KoreanNumber(constants.PensionReserveCost) + "원"},
-				{Key: "보유예치금", Value: format.KoreanNumber(deposit) + "원"},
+				{Key: "필요금액", Value: format.Currency(constants.PensionReserveCost)},
+				{Key: "보유예치금", Value: format.Currency(deposit)},
 			},
 		}}
 	}
@@ -323,7 +323,7 @@ func reservePensionNextWeek(client *httpclient.Client, collector *notify.Collect
 		Message: fmt.Sprintf("%d회 연금복권 예약을 완료했습니다.", targetRound),
 		Details: []notify.KV{
 			{Key: detailTargetRound, Value: fmt.Sprintf("%d회", targetRound)},
-			{Key: "예약금액", Value: format.KoreanNumber(constants.PensionReserveCost) + "원"},
+			{Key: "예약금액", Value: format.Currency(constants.PensionReserveCost)},
 			{Key: "예약번호", Value: orderNo},
 		},
 	})

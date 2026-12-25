@@ -14,7 +14,7 @@ func restoreVars(t *testing.T) {
 	t.Helper()
 	origValidate, origChecks, origClient, origNow, origLoad, origResumable := validateEnv, runChecks, newClient, nowFn, loadCheckpoint, checkpointResumable
 	loadCheckpoint = func() *checkpoint.Checkpoint { return nil }
-	checkpointResumable = func(*checkpoint.Checkpoint, string, time.Time) bool { return true }
+	checkpointResumable = func(*checkpoint.Checkpoint, time.Time) bool { return true }
 	t.Setenv("GIST_TOKEN", "")
 	t.Setenv("GIST_ID", "")
 	t.Cleanup(func() {
@@ -94,7 +94,7 @@ func (f *fakeSmokeClient) CheckWinning(time.Time) ([]dhlottery.WinningResult, bo
 	return nil, true
 }
 
-func (f *fakeSmokeClient) AggregateLedgerIncremental(_ string, _ time.Time, prev *checkpoint.Checkpoint) (dhlottery.LedgerSummary, *checkpoint.Checkpoint, bool) {
+func (f *fakeSmokeClient) AggregateLedgerIncremental(_ time.Time, prev *checkpoint.Checkpoint) (dhlottery.LedgerSummary, *checkpoint.Checkpoint, bool) {
 	f.aggCalls++
 	f.aggPrev = prev
 	f.aggPrevs = append(f.aggPrevs, prev)
@@ -145,7 +145,7 @@ func TestDefaultRunChecksComparesCheckpointResume(t *testing.T) {
 			t.Setenv("GIST_TOKEN", "tok")
 			t.Setenv("GIST_ID", "id")
 			loadCheckpoint = func() *checkpoint.Checkpoint { return stored }
-			checkpointResumable = func(*checkpoint.Checkpoint, string, time.Time) bool { return tc.resumable }
+			checkpointResumable = func(*checkpoint.Checkpoint, time.Time) bool { return tc.resumable }
 			newClient = func() smokeClient { return tc.client }
 
 			if code := defaultRunChecks(); code != tc.want {

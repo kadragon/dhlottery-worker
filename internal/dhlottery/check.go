@@ -147,8 +147,9 @@ var ledgerSleep = time.Sleep
 // later win is never lost to an incremental query that no longer covers it.
 const ledgerSettleLagDays = 35
 
-// LedgerStartDate selects the same lifetime range for the worker and realtest.
-// Validation stays in validLedgerStart so malformed overrides fail the scan.
+// LedgerStartDate is where the lifetime range begins: LEDGER_START_DATE as set,
+// or the default. Validation stays in validLedgerStart so malformed overrides
+// fail the scan.
 func LedgerStartDate() string {
 	if v, err := env.Get("LEDGER_START_DATE"); err == nil {
 		return v
@@ -224,11 +225,11 @@ func ledgerCutoffs(now time.Time) (today, settled string) {
 	return today, datekst.AddDaysToYmd(today, -ledgerSettleLagDays)
 }
 
-// CheckpointResumable reports whether aggregateLedgerIncremental would resume
+// CheckpointResumable reports whether AggregateLedgerIncremental would resume
 // from cp rather than fall back to a full scan, so a caller comparing the two
 // paths (cmd/realtest) can tell a real resume from a second full scan.
-func CheckpointResumable(cp *checkpoint.Checkpoint, startDate string, now time.Time) bool {
-	start, ok := validLedgerStart(startDate)
+func CheckpointResumable(cp *checkpoint.Checkpoint, now time.Time) bool {
+	start, ok := validLedgerStart(LedgerStartDate())
 	if !ok {
 		return false
 	}

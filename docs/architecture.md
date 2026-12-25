@@ -56,7 +56,7 @@ cmd/worker/main.go              ← GitHub Actions entry point (run() int)
 | `internal/logger` | Logging | `Debug`/`Info`/`Warn`/`Error` (JSON line) |
 | `internal/env` | Env boundary | `Get`, `Validate` |
 | `internal/dherr` | Error types | `Error`, `New`/`NewAuth`, `WrapAuth` |
-| `internal/format` | Formatting | `KoreanNumber`, `Currency` |
+| `internal/format` | KRW amounts | `Currency` |
 | `internal/datekst` | Date helpers | KST date utilities |
 | `internal/constants` | Business constants | Amounts, counts, User-Agent |
 | `internal/testutil` | Test fake `Doer`, log capture | `StubDoer`, `Sequence`, `CaptureLogs` |

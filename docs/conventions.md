@@ -50,7 +50,7 @@ Three shapes are in use. Pick the one that matches the orchestrator's treatment 
 | Element | Pattern | Example |
 |---------|---------|---------|
 | Files | `snake_case.go` | `pension_reserve.go` |
-| Exported identifiers | `PascalCase` | `EncryptElQ`, `Client`, `KoreanNumber` |
+| Exported identifiers | `PascalCase` | `EncryptElQ`, `Client`, `Currency` |
 | Unexported identifiers | `camelCase` | `checkDeposit`, `purchaseLottery` |
 | Types | `PascalCase` | `AccountInfo`, `WinningResult` |
 | Constants | `PascalCase` (exported) / `camelCase` (pkg) | `TotalPurchaseCost`, `loginURL` |

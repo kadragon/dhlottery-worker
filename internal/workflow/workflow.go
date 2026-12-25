@@ -24,7 +24,7 @@ type Client interface {
 	ReservePensionNextWeek() int
 	Buy(now time.Time) int
 	CheckWinning(now time.Time) ([]dhlottery.WinningResult, bool)
-	AggregateLedgerIncremental(startDate string, now time.Time, prev *checkpoint.Checkpoint) (dhlottery.LedgerSummary, *checkpoint.Checkpoint, bool)
+	AggregateLedgerIncremental(now time.Time, prev *checkpoint.Checkpoint) (dhlottery.LedgerSummary, *checkpoint.Checkpoint, bool)
 	Collector() *notify.Collector
 }
 
@@ -119,7 +119,6 @@ const forcedRescanLastDay = "07"
 // it does not shrink the stored totals; a save failure is logged by
 // saveCheckpoint and never affects the settlement (Golden Rule #2).
 func aggregateLedger(client Client, now time.Time) (dhlottery.LedgerSummary, bool) {
-	start := dhlottery.LedgerStartDate()
 	prev := loadCheckpoint()
 	var summary dhlottery.LedgerSummary
 	var next *checkpoint.Checkpoint
@@ -128,12 +127,12 @@ func aggregateLedger(client Client, now time.Time) (dhlottery.LedgerSummary, boo
 		logger.Info("Monthly forced full ledger rescan; checkpoint not resumed", logger.Fields{
 			logger.FieldEvent: "checkpoint_forced_rescan",
 		})
-		summary, next, ok = client.AggregateLedgerIncremental(start, now, nil)
+		summary, next, ok = client.AggregateLedgerIncremental(now, nil)
 		if !ok && prev != nil {
-			summary, next, ok = client.AggregateLedgerIncremental(start, now, prev)
+			summary, next, ok = client.AggregateLedgerIncremental(now, prev)
 		}
 	} else {
-		summary, next, ok = client.AggregateLedgerIncremental(start, now, prev)
+		summary, next, ok = client.AggregateLedgerIncremental(now, prev)
 	}
 	if ok && next != nil && (prev == nil || *next != *prev) && !shrinks(prev, next) {
 		saveCheckpoint(*next)
