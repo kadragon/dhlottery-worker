@@ -2,6 +2,7 @@ package dhlottery
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -40,12 +41,34 @@ type roundInfo struct {
 	nextDrawDateDot string
 }
 
-func createAjaxHeaders(referer string) map[string]string {
+// reserveStop ends the reserve for a reason the user should read as is, such as
+// a refusal by the site or a round that is already reserved. Any other error is
+// reported as an unexpected failure.
+type reserveStop struct {
+	payload notify.Payload
+}
+
+func (e *reserveStop) Error() string { return e.payload.Message }
+
+// refused is the reserveStop for an EL answer whose resultCode is not success.
+func refused(message string, result elResultBase, targetRound int) error {
+	return &reserveStop{notify.Payload{
+		Type:    notify.Error,
+		Title:   titlePensionFail,
+		Message: message + ": " + result.ResultMsg,
+		Details: []notify.KV{
+			{Key: detailErrCode, Value: result.ResultCode},
+			{Key: detailTargetRound, Value: fmt.Sprintf("%d회", targetRound)},
+		},
+	}}
+}
+
+// elAjaxHeaders returns the headers of an EL API call made from the reserve page.
+func elAjaxHeaders() map[string]string {
 	return map[string]string{
 		constants.HeaderContentType:    "application/x-www-form-urlencoded; charset=UTF-8",
-		constants.HeaderUserAgent:      constants.UserAgent,
 		"Origin":                       elBaseURL,
-		constants.HeaderReferer:        referer,
+		constants.HeaderReferer:        reservePageURL,
 		constants.HeaderXRequestedWith: constants.HeaderXRequestedWithValue,
 	}
 }
@@ -90,9 +113,7 @@ func buildReserveFormPayload(ri roundInfo, deposit int, winDate string) string {
 }
 
 func bootstrapElSession(client *httpclient.Client) error {
-	totalResp, err := client.Fetch(totalGameURL, httpclient.RequestOptions{
-		Headers: map[string]string{constants.HeaderUserAgent: constants.UserAgent},
-	})
+	totalResp, err := client.Fetch(totalGameURL, httpclient.RequestOptions{})
 	if err != nil {
 		return err
 	}
@@ -102,8 +123,7 @@ func bootstrapElSession(client *httpclient.Client) error {
 
 	reserveResp, err := client.Fetch(reservePageURL, httpclient.RequestOptions{
 		Headers: map[string]string{
-			constants.HeaderUserAgent: constants.UserAgent,
-			constants.HeaderReferer:   totalGameURL,
+			constants.HeaderReferer: totalGameURL,
 		},
 	})
 	if err != nil {
@@ -118,7 +138,7 @@ func bootstrapElSession(client *httpclient.Client) error {
 func fetchRoundRemainTime(client *httpclient.Client) (roundInfo, error) {
 	resp, err := client.Fetch(roundRemainTimeURL, httpclient.RequestOptions{
 		Method:  http.MethodPost,
-		Headers: createAjaxHeaders(reservePageURL),
+		Headers: elAjaxHeaders(),
 		Body:    frmAutoSerialized,
 	})
 	if err != nil {
@@ -149,7 +169,7 @@ func fetchRoundRemainTime(client *httpclient.Client) (roundInfo, error) {
 	}, nil
 }
 
-func postEncrypted(client *httpclient.Client, endpoint, plainForm, referer string, out any) error {
+func postEncrypted(client *httpclient.Client, endpoint, plainForm string, out any) error {
 	sessionID, err := getSessionID(client)
 	if err != nil {
 		return err
@@ -161,7 +181,7 @@ func postEncrypted(client *httpclient.Client, endpoint, plainForm, referer strin
 
 	resp, err := client.Fetch(endpoint, httpclient.RequestOptions{
 		Method:  http.MethodPost,
-		Headers: createAjaxHeaders(referer),
+		Headers: elAjaxHeaders(),
 		Body:    url.Values{"q": {encryptedQ}}.Encode(),
 	})
 	if err != nil {
@@ -186,40 +206,26 @@ func postEncrypted(client *httpclient.Client, endpoint, plainForm, referer strin
 	return json.Unmarshal([]byte(decrypted), out)
 }
 
-// verifyDeposit returns the deposit. ok=false means the reserve cannot go on
-// and the reason was notified; an error (transport/crypto) is left to the
-// top-level handler to notify.
-func verifyDeposit(client *httpclient.Client, targetRound int, collector *notify.Collector) (deposit int, ok bool, err error) {
-	var depositData elDepositResponse
-	if err := postEncrypted(client, checkDepositURL, frmAutoSerialized, reservePageURL, &depositData); err != nil {
-		return 0, false, err
+// verifyDeposit returns the deposit once it covers the reserve.
+func verifyDeposit(client *httpclient.Client, targetRound int) (int, error) {
+	var data elDepositResponse
+	if err := postEncrypted(client, checkDepositURL, frmAutoSerialized, &data); err != nil {
+		return 0, err
+	}
+	if data.ResultCode != "100" {
+		return 0, refused("연금복권 예치금 조회에 실패했습니다", data.elResultBase, targetRound)
 	}
 
-	if depositData.ResultCode != "100" {
-		collector.Add(notify.Payload{
-			Type:    notify.Error,
-			Title:   titlePensionFail,
-			Message: "연금복권 예치금 조회에 실패했습니다: " + depositData.ResultMsg,
-			Details: []notify.KV{
-				{Key: detailErrCode, Value: depositData.ResultCode},
-				{Key: detailTargetRound, Value: fmt.Sprintf("%d회", targetRound)},
-			},
-		})
-		return 0, false, nil
-	}
-
-	deposit, err = strconv.Atoi(depositData.Deposit)
+	deposit, err := strconv.Atoi(data.Deposit)
 	if err != nil {
-		collector.Add(notify.Payload{
+		return 0, &reserveStop{notify.Payload{
 			Type:    notify.Error,
 			Title:   titlePensionFail,
 			Message: "연금복권 예치금 값을 파싱하지 못했습니다.",
-		})
-		return 0, false, nil
+		}}
 	}
-
 	if deposit < constants.PensionReserveCost {
-		collector.Add(notify.Payload{
+		return 0, &reserveStop{notify.Payload{
 			Type:    notify.Warning,
 			Title:   titlePensionSkip,
 			Message: "연금복권 예약에 필요한 예치금이 부족하여 예약을 건너뜁니다.",
@@ -228,79 +234,81 @@ func verifyDeposit(client *httpclient.Client, targetRound int, collector *notify
 				{Key: "필요금액", Value: format.KoreanNumber(constants.PensionReserveCost) + "원"},
 				{Key: "보유예치금", Value: format.KoreanNumber(deposit) + "원"},
 			},
-		})
-		return 0, false, nil
+		}}
 	}
-
-	return deposit, true, nil
+	return deposit, nil
 }
 
-// checkForDuplicates reports whether the target round is still free to
-// reserve. ok and err read as in verifyDeposit.
-func checkForDuplicates(client *httpclient.Client, ri roundInfo, deposit int, collector *notify.Collector) (ok bool, err error) {
-	payload := buildReserveFormPayload(ri, deposit, "")
-	var dupData elCheckMyReserveResponse
-	if err := postEncrypted(client, checkMyReserveURL, payload, reservePageURL, &dupData); err != nil {
-		return false, err
+// checkForDuplicates returns nil when the target round is still free to reserve.
+func checkForDuplicates(client *httpclient.Client, ri roundInfo, deposit int) error {
+	var data elCheckMyReserveResponse
+	if err := postEncrypted(client, checkMyReserveURL, buildReserveFormPayload(ri, deposit, ""), &data); err != nil {
+		return err
 	}
-
-	if dupData.ResultCode != "100" {
-		collector.Add(notify.Payload{
-			Type:    notify.Error,
-			Title:   titlePensionFail,
-			Message: "연금복권 중복 예약 확인에 실패했습니다: " + dupData.ResultMsg,
-			Details: []notify.KV{
-				{Key: detailErrCode, Value: dupData.ResultCode},
-				{Key: detailTargetRound, Value: fmt.Sprintf("%d회", ri.nextRound)},
-			},
-		})
-		return false, nil
+	if data.ResultCode != "100" {
+		return refused("연금복권 중복 예약 확인에 실패했습니다", data.elResultBase, ri.nextRound)
 	}
 
 	var duplicates []string
-	for _, item := range dupData.DoubleRound {
+	for _, item := range data.DoubleRound {
 		if n, _ := strconv.Atoi(item.DoubleRound); n == ri.nextRound {
 			duplicates = append(duplicates, fmt.Sprintf("%s회 %s매", item.DoubleRound, item.DoubleCnt))
 		}
 	}
-
 	if len(duplicates) > 0 {
-		collector.Add(notify.Payload{
+		return &reserveStop{notify.Payload{
 			Type:    notify.Warning,
 			Title:   titlePensionSkip,
 			Message: fmt.Sprintf("대상 회차(%d회)가 이미 예약되어 예약을 건너뜁니다.", ri.nextRound),
 			Details: []notify.KV{{Key: "중복회차", Value: strings.Join(duplicates, ", ")}},
-		})
-		return false, nil
+		}}
 	}
-
-	return true, nil
+	return nil
 }
 
-// submitReservation places the reserve and returns the KRW spent: 0 when the
-// site refused it, which was notified. err reads as in verifyDeposit.
-func submitReservation(client *httpclient.Client, ri roundInfo, deposit int, collector *notify.Collector) (int, error) {
-	payload := buildReserveFormPayload(ri, deposit, ri.nextDrawDateDot)
+// submitReservation places the reserve and returns its order number.
+func submitReservation(client *httpclient.Client, ri roundInfo, deposit int) (orderNo string, err error) {
 	var data elAddMyReserveResponse
-	if err := postEncrypted(client, addMyReserveURL, payload, reservePageURL, &data); err != nil {
-		return 0, err
+	if err := postEncrypted(client, addMyReserveURL, buildReserveFormPayload(ri, deposit, ri.nextDrawDateDot), &data); err != nil {
+		return "", err
 	}
-
-	targetRound := ri.nextRound
-
 	if data.ResultCode != "100" {
-		collector.Add(notify.Payload{
-			Type:    notify.Error,
-			Title:   titlePensionFail,
-			Message: "연금복권 예약 요청에 실패했습니다: " + data.ResultMsg,
-			Details: []notify.KV{
-				{Key: detailErrCode, Value: data.ResultCode},
-				{Key: detailTargetRound, Value: fmt.Sprintf("%d회", targetRound)},
-			},
-		})
-		return 0, nil
+		return "", refused("연금복권 예약 요청에 실패했습니다", data.elResultBase, ri.nextRound)
 	}
+	return data.ReserveOrderNo, nil
+}
 
+// reserveNextRound runs the reserve steps in order. A nil error means the
+// reserve was placed. targetRound is 0 when err came before the round was known.
+func reserveNextRound(client *httpclient.Client) (targetRound int, orderNo string, err error) {
+	if err := bootstrapElSession(client); err != nil {
+		return 0, "", err
+	}
+	ri, err := fetchRoundRemainTime(client)
+	if err != nil {
+		return 0, "", err
+	}
+	deposit, err := verifyDeposit(client, ri.nextRound)
+	if err != nil {
+		return ri.nextRound, "", err
+	}
+	if err := checkForDuplicates(client, ri, deposit); err != nil {
+		return ri.nextRound, "", err
+	}
+	orderNo, err = submitReservation(client, ri, deposit)
+	return ri.nextRound, orderNo, err
+}
+
+// reservePensionNextWeek reserves next week's pension 720+ ticket and returns
+// the KRW spent in this run: 0 on failure and when the round was already
+// reserved. It never returns an error; every result is reported via exactly one
+// notification.
+func reservePensionNextWeek(client *httpclient.Client, collector *notify.Collector) int {
+	targetRound, orderNo, err := reserveNextRound(client)
+	if err != nil {
+		collector.Add(reserveErrorPayload(err, targetRound))
+		return 0
+	}
 	collector.Add(notify.Payload{
 		Type:    notify.Success,
 		Title:   "연금복권 예약 완료",
@@ -308,59 +316,30 @@ func submitReservation(client *httpclient.Client, ri roundInfo, deposit int, col
 		Details: []notify.KV{
 			{Key: detailTargetRound, Value: fmt.Sprintf("%d회", targetRound)},
 			{Key: "예약금액", Value: format.KoreanNumber(constants.PensionReserveCost) + "원"},
-			{Key: "예약번호", Value: data.ReserveOrderNo},
+			{Key: "예약번호", Value: orderNo},
 		},
 	})
-
-	return constants.PensionReserveCost, nil
+	return constants.PensionReserveCost
 }
 
-// reservePensionNextWeek reserves next week's pension 720+ ticket and returns
-// the KRW spent in this run: 0 on failure and when the round was already
-// reserved. It never returns an error; every result is reported via a
-// notification.
-func reservePensionNextWeek(client *httpclient.Client, collector *notify.Collector) int {
-	var targetRound int // 0 until the round is known
-
-	spent, err := func() (int, error) {
-		if err := bootstrapElSession(client); err != nil {
-			return 0, err
-		}
-
-		ri, err := fetchRoundRemainTime(client)
-		if err != nil {
-			return 0, err
-		}
-		targetRound = ri.nextRound
-
-		deposit, ok, err := verifyDeposit(client, targetRound, collector)
-		if err != nil || !ok {
-			return 0, err
-		}
-
-		ok, err = checkForDuplicates(client, ri, deposit, collector)
-		if err != nil || !ok {
-			return 0, err
-		}
-
-		return submitReservation(client, ri, deposit, collector)
-	}()
-
-	if err != nil {
-		code := dherr.Code(err)
-		if code == "" {
-			code = "PENSION_UNEXPECTED_ERROR"
-		}
-		details := []notify.KV{{Key: detailErrCode, Value: code}}
-		if targetRound > 0 {
-			details = append(details, notify.KV{Key: detailTargetRound, Value: fmt.Sprintf("%d회", targetRound)})
-		}
-		collector.Add(notify.Payload{
-			Type:    notify.Error,
-			Title:   titlePensionFail,
-			Message: "연금복권 예약 중 오류가 발생했습니다: " + err.Error(),
-			Details: details,
-		})
+// reserveErrorPayload is the notification for a reserve that was not placed.
+func reserveErrorPayload(err error, targetRound int) notify.Payload {
+	var stop *reserveStop
+	if errors.As(err, &stop) {
+		return stop.payload
 	}
-	return spent
+	code := dherr.Code(err)
+	if code == "" {
+		code = "PENSION_UNEXPECTED_ERROR"
+	}
+	details := []notify.KV{{Key: detailErrCode, Value: code}}
+	if targetRound > 0 {
+		details = append(details, notify.KV{Key: detailTargetRound, Value: fmt.Sprintf("%d회", targetRound)})
+	}
+	return notify.Payload{
+		Type:    notify.Error,
+		Title:   titlePensionFail,
+		Message: "연금복권 예약 중 오류가 발생했습니다: " + err.Error(),
+		Details: details,
+	}
 }

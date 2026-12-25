@@ -361,8 +361,8 @@ func TestAggregateLedgerChunksContiguous(t *testing.T) {
 	stub := &testutil.StubDoer{Handler: testutil.Sequence(testutil.StubResponse{Status: 200, Body: body})}
 	client := httpclient.NewWithDoer(stub)
 
-	const start = "20251201" // > ledgerWindowDays before now → multiple windows
-	purchase, _, ok := sumRange(client, start, "20260608")
+	const start = "2025-12-01" // > ledgerWindowDays before now → multiple windows
+	purchase, _, ok := sumRange(client, start, "2026-06-08")
 	if !ok {
 		t.Fatal("expected ok=true")
 	}
@@ -393,8 +393,8 @@ func TestAggregateLedgerChunksContiguous(t *testing.T) {
 			t.Errorf("window %d end = %s, want %s (contiguous, no overlap)", i, windows[i][1], wantEnd)
 		}
 	}
-	if last := windows[n-1][0]; last != start {
-		t.Errorf("last window start = %s, want %s (clamped to startDate)", last, start)
+	if last := windows[n-1][0]; last != "20251201" {
+		t.Errorf("last window start = %s, want 20251201 (clamped to startDate)", last)
 	}
 }
 
@@ -490,12 +490,12 @@ func TestAggregateLedgerWindowSizeBoundary(t *testing.T) {
 		start    string
 		wantReqs int
 	}{
-		{"90 days inclusive", "20260311", 1},
-		{"91 days inclusive", "20260310", 2},
+		{"90 days inclusive", "2026-03-11", 1},
+		{"91 days inclusive", "2026-03-10", 2},
 	} {
 		stub := &testutil.StubDoer{Handler: testutil.Sequence(testutil.StubResponse{Status: 200, Body: body})}
 		client := httpclient.NewWithDoer(stub)
-		if _, _, ok := sumRange(client, tc.start, "20260608"); !ok {
+		if _, _, ok := sumRange(client, tc.start, "2026-06-08"); !ok {
 			t.Fatalf("%s: ok=false", tc.name)
 		}
 		if len(stub.Requests) != tc.wantReqs {
@@ -584,6 +584,17 @@ func logEvents(t *testing.T, buf *bytes.Buffer) map[string]string {
 	return events
 }
 
+// assertLoggedWindow checks that every logged ledger failure names the window as
+// it was requested (YYYYMMDD).
+func assertLoggedWindow(t *testing.T, buf *bytes.Buffer) {
+	t.Helper()
+	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		if !strings.Contains(line, `"srchStrDt":"`+aggRecentStart+`"`) || !strings.Contains(line, `"srchEndDt":"20260608"`) {
+			t.Errorf("log lacks the requested window: %s", line)
+		}
+	}
+}
+
 // A retried first failure is a warning, not an error: only the final failure
 // is reported at error level.
 func TestAggregateLedgerRetryAttemptLoggedAsWarn(t *testing.T) {
@@ -621,9 +632,7 @@ func TestAggregateLedgerRetryFailureLogLevels(t *testing.T) {
 	if events["ledger_retry_attempt"] != "warn" || events["ledger_page_fetch_failed"] != "error" {
 		t.Errorf("events = %v, want ledger_retry_attempt=warn and ledger_page_fetch_failed=error", events)
 	}
-	if !strings.Contains(logs.String(), `"srchStrDt"`) {
-		t.Errorf("failure logs lack the window: %s", logs.String())
-	}
+	assertLoggedWindow(t, logs)
 }
 
 // Transport errors are transient: retried once.
@@ -813,10 +822,12 @@ func TestAggregateLedgerConsistentTotalNoAnomaly(t *testing.T) {
 // more must not yield a silently-truncated total: the window reports failure.
 func TestAggregateLedgerPageBackstopTruncated(t *testing.T) {
 	body := `{"data":{"total":1000000,"list":[{"ltGdsCd":"LO40","prchsQty":1,"ltWnAmt":0}]}}`
+	logs := captureLogs(t)
 	client, stub := checkClient(testutil.StubResponse{Status: 200, Body: body})
 	if s, _, ok := aggregateLedgerIncremental(client, aggRecentStart, aggNow(t), nil); ok || s != (LedgerSummary{}) {
 		t.Errorf("expected (zero, false) on page-backstop truncation, got (%+v, %v)", s, ok)
 	}
+	assertLoggedWindow(t, logs)
 	if len(stub.Requests) != ledgerMaxPages {
 		t.Errorf("expected %d requests (page backstop), got %d", ledgerMaxPages, len(stub.Requests))
 	}

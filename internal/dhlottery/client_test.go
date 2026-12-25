@@ -118,3 +118,46 @@ func TestClientReservePension(t *testing.T) {
 		t.Errorf("ReservePensionNextWeek = %d, want 5000", spent)
 	}
 }
+
+// Every request of every flow carries the browser User-Agent.
+func TestEveryRequestCarriesUserAgent(t *testing.T) {
+	t.Setenv("USER_ID", "u")
+	t.Setenv("PASSWORD", "p")
+	now := parseTime(t, "2026-06-08T10:00:00+09:00")
+	pension, _, pensionStub := pensionClient(t, pensionScenario{
+		deposit: `{"resultCode":"100","deposit":"10000"}`,
+		dup:     `{"resultCode":"100","doubleRound":[]}`,
+		add:     `{"resultCode":"100","reserveOrderNo":"A-1"}`,
+	})
+	flows := map[string]struct {
+		stub  *testutil.StubDoer
+		run   func(c *Client)
+		calls int
+	}{
+		"login with password expiry": {&testutil.StubDoer{Handler: testutil.Sequence(
+			sessionResp(), rsaResp(), pswdExpiryRedirectResp(), testutil.StubResponse{Status: 200},
+			testutil.JSON(`{"data":{"resultCnt":1}}`), testutil.StubResponse{Status: 200},
+		)}, func(c *Client) { _ = c.Login() }, 6},
+		"charge": {&testutil.StubDoer{Handler: testutil.Sequence(
+			testutil.JSON(roundJSON), testutil.JSON(balanceJSON(0)), testutil.StubResponse{Status: 200},
+		)}, func(c *Client) { _, _ = c.CheckDeposit(constants.WeeklyCombinedRequiredBalance) }, 3},
+		"buy": {&testutil.StubDoer{Handler: buyHandler(readyOK, execBuySuccess, nil, nil)},
+			func(c *Client) { c.Buy(now) }, 4},
+		"pension": {pensionStub, func(c *Client) { c.http = pension; c.ReservePensionNextWeek() }, 6},
+		"ledger": {&testutil.StubDoer{Handler: testutil.Sequence(testutil.JSON(`{"data":{"total":0,"list":[]}}`))},
+			func(c *Client) { c.CheckWinning(now) }, 1},
+	}
+	for name, f := range flows {
+		t.Run(name, func(t *testing.T) {
+			f.run(&Client{http: httpclient.NewWithDoer(f.stub), collector: &notify.Collector{}})
+			if len(f.stub.Requests) != f.calls {
+				t.Errorf("requests = %d, want %d", len(f.stub.Requests), f.calls)
+			}
+			for _, req := range f.stub.Requests {
+				if got := req.Header.Values("User-Agent"); len(got) != 1 || got[0] != constants.UserAgent {
+					t.Errorf("%s: User-Agent = %q", req.URL, got)
+				}
+			}
+		})
+	}
+}

@@ -148,6 +148,24 @@ func TestAggregateLedgerIncrementalEmptyFullScanNoCheckpoint(t *testing.T) {
 	}
 }
 
+// LEDGER_START_DATE may be dashed or not; the queries and the checkpoint are
+// the same either way.
+func TestAggregateLedgerIncrementalStartFormats(t *testing.T) {
+	for _, start := range []string{"20260401", "2026-04-01"} {
+		t.Run(start, func(t *testing.T) {
+			stub := &testutil.StubDoer{Handler: testutil.Sequence(incRow("0"), incRow("null"))}
+			_, next, ok := aggregateLedgerIncremental(httpclient.NewWithDoer(stub), start, aggNow(t), nil)
+			if !ok || next == nil || next.Start != "2026-04-01" || next.Through != incSettled {
+				t.Errorf("next = %+v, ok = %v", next, ok)
+			}
+			want := [][2]string{{"20260401", "20260504"}, {"20260505", "20260608"}}
+			if got := windowsOf(t, stub); len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+				t.Errorf("windows = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
 func TestAggregateLedgerIncrementalStartAfterCutoff(t *testing.T) {
 	stub := &testutil.StubDoer{Handler: testutil.Sequence(incRow("null"))}
 	client := httpclient.NewWithDoer(stub)
@@ -232,6 +250,7 @@ func TestCheckpointResumable(t *testing.T) {
 		want  bool
 	}{
 		"valid":               {&checkpoint.Checkpoint{Start: "2020-01-01", Through: "2026-08-23"}, "20200101", true},
+		"undashed":            {&checkpoint.Checkpoint{Start: "20200101", Through: "20260823"}, "2020-01-01", true},
 		"through at cutoff":   {&checkpoint.Checkpoint{Start: "2020-01-01", Through: "2026-08-31"}, "20200101", true},
 		"through past":        {&checkpoint.Checkpoint{Start: "2020-01-01", Through: "2026-09-01"}, "20200101", false},
 		"start mismatch":      {&checkpoint.Checkpoint{Start: "2021-01-01", Through: "2026-08-23"}, "20200101", false},

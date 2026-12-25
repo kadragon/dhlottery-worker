@@ -22,9 +22,7 @@ const (
 func getAccountInfo(client *httpclient.Client) (AccountInfo, error) {
 	logger.Debug("Fetching lotto round API", logger.Fields{logger.FieldModule: accountModule, "url": lottoRoundAPIURL})
 
-	roundResp, err := client.Fetch(lottoRoundAPIURL, httpclient.RequestOptions{
-		Headers: map[string]string{constants.HeaderUserAgent: constants.UserAgent},
-	})
+	roundResp, err := client.Fetch(lottoRoundAPIURL, httpclient.RequestOptions{})
 	if err != nil {
 		return AccountInfo{}, err
 	}
@@ -44,8 +42,7 @@ func getAccountInfo(client *httpclient.Client) (AccountInfo, error) {
 
 	balanceResp, err := client.Fetch(balanceAPIURL, httpclient.RequestOptions{
 		Headers: map[string]string{
-			constants.HeaderUserAgent: constants.UserAgent,
-			constants.HeaderReferer:   "https://www.dhlottery.co.kr/mypage/home",
+			constants.HeaderReferer: "https://www.dhlottery.co.kr/mypage/home",
 		},
 	})
 	if err != nil {
