@@ -61,4 +61,5 @@ Three shapes are in use. Pick the one that matches the orchestrator's treatment 
 
 - Tests are colocated with source (`internal/dhlottery/buy_test.go`).
 - Drive the real client through `testutil.StubDoer` — never mock internal functions. Pension tests use real crypto and decrypt requests server-side in the stub.
+- Capture logs with `testutil.CaptureLogs` and compare whole `Entries`; use `String` only to assert that a value never appears.
 - Test IDs in comments (e.g., `TEST-AUTH-001`) are informational; don't add new ones unless the suite enforces them.

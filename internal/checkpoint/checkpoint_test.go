@@ -1,12 +1,10 @@
 package checkpoint
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
-	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -105,9 +103,7 @@ func TestLoadFailuresReturnNil(t *testing.T) {
 // into logs.
 func TestLoadNetworkErrorRedactsGistID(t *testing.T) {
 	configure(t)
-	var logged bytes.Buffer
-	logger.SetWriters(&logged, &logged)
-	t.Cleanup(func() { logger.SetWriters(os.Stdout, os.Stderr) })
+	logged := testutil.CaptureLogs(t)
 	install(t, func(int, testutil.RecordedRequest) (testutil.StubResponse, error) {
 		return testutil.StubResponse{}, errors.New("dial tcp: timeout")
 	})
@@ -358,9 +354,7 @@ func TestRateLimitRetryHonorsServerWait(t *testing.T) {
 
 func TestSaveUndelivered(t *testing.T) {
 	configure(t)
-	var errBuf bytes.Buffer
-	logger.SetWriters(&errBuf, &errBuf)
-	defer logger.SetWriters(os.Stdout, os.Stderr)
+	logged := testutil.CaptureLogs(t)
 
 	stub := install(t, testutil.Sequence(testutil.JSON("{}")))
 	content := "생성: 2026-10-12 10:00 KST\n\n✅ **잔액 12345**"
@@ -388,7 +382,7 @@ func TestSaveUndelivered(t *testing.T) {
 	if got := body.Files[undeliveredFileName].Content; got != content {
 		t.Errorf("content = %q, want %q", got, content)
 	}
-	if logs := errBuf.String(); strings.Contains(logs, "12345") || strings.Contains(logs, "abc123") {
+	if logs := logged.String(); strings.Contains(logs, "12345") || strings.Contains(logs, "abc123") {
 		t.Errorf("logs leak content or gist ID: %q", logs)
 	}
 }
@@ -481,9 +475,7 @@ func TestFailureLogEntries(t *testing.T) {
 				}
 				return tc.reply, nil
 			})
-			var logged bytes.Buffer
-			logger.SetWriters(&logged, &logged)
-			t.Cleanup(func() { logger.SetWriters(os.Stdout, os.Stderr) })
+			logged := testutil.CaptureLogs(t)
 
 			if tc.op.call() {
 				t.Fatal("the call succeeded, want a failure")
@@ -496,12 +488,7 @@ func TestFailureLogEntries(t *testing.T) {
 				want[logger.FieldStatus] = tc.reason
 			}
 			var failures []map[string]any
-			for line := range strings.Lines(logged.String()) {
-				var entry map[string]any
-				if err := json.Unmarshal([]byte(line), &entry); err != nil {
-					t.Fatal(err)
-				}
-				delete(entry, "timestamp")
+			for _, entry := range logged.Entries(t) {
 				if entry[logger.FieldEvent] != "checkpoint_retry" {
 					failures = append(failures, entry)
 				}

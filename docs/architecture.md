@@ -59,7 +59,7 @@ cmd/worker/main.go              ← GitHub Actions entry point (run() int)
 | `internal/format` | Formatting | `KoreanNumber`, `Currency` |
 | `internal/datekst` | Date helpers | KST date utilities |
 | `internal/constants` | Business constants | Amounts, counts, User-Agent |
-| `internal/testutil` | Test fake `Doer` | `StubDoer`, `Sequence` |
+| `internal/testutil` | Test fake `Doer`, log capture | `StubDoer`, `Sequence`, `CaptureLogs` |
 
 ## Porting Decisions (TS → Go, 2026)
 

@@ -1,14 +1,11 @@
 package httpclient_test
 
 import (
-	"bytes"
 	"net/http"
-	"os"
-	"strings"
+	"reflect"
 	"testing"
 
 	"github.com/kadragon/dhlottery-worker/internal/httpclient"
-	"github.com/kadragon/dhlottery-worker/internal/logger"
 	"github.com/kadragon/dhlottery-worker/internal/testutil"
 )
 
@@ -114,9 +111,7 @@ func TestMixedUpdateAndAdd(t *testing.T) {
 }
 
 func TestCookieOverwriteWarningHidesValue(t *testing.T) {
-	var errBuf bytes.Buffer
-	logger.SetWriters(os.Stdout, &errBuf)
-	defer logger.SetWriters(os.Stdout, os.Stderr)
+	logs := testutil.CaptureLogs(t)
 
 	client, _ := newClient(testutil.Sequence(
 		setCookieResp("session=abc; Path=/"),
@@ -125,19 +120,17 @@ func TestCookieOverwriteWarningHidesValue(t *testing.T) {
 	client.Fetch("https://example.com", httpclient.RequestOptions{})
 	client.Fetch("https://example.com/page", httpclient.RequestOptions{})
 
-	out := errBuf.String()
-	if !strings.Contains(out, "cookie_overwritten") || !strings.Contains(out, `"name":"session"`) {
-		t.Errorf("expected overwrite warning with name, got %q", out)
-	}
-	if strings.Contains(out, "abc") || strings.Contains(out, "xyz") {
-		t.Errorf("cookie value must not appear in logs: %q", out)
+	// The whole entry is compared, so it cannot carry either cookie value.
+	want := []map[string]any{{
+		"level": "warn", "message": "Cookie overwritten with different value", "event": "cookie_overwritten", "name": "session",
+	}}
+	if got := logs.Entries(t); !reflect.DeepEqual(got, want) {
+		t.Errorf("logs = %v, want %v", got, want)
 	}
 }
 
 func TestNoWarnSameValue(t *testing.T) {
-	var errBuf bytes.Buffer
-	logger.SetWriters(os.Stdout, &errBuf)
-	defer logger.SetWriters(os.Stdout, os.Stderr)
+	logs := testutil.CaptureLogs(t)
 
 	client, _ := newClient(testutil.Sequence(
 		setCookieResp("session=abc; Path=/"),
@@ -146,8 +139,8 @@ func TestNoWarnSameValue(t *testing.T) {
 	client.Fetch("https://example.com", httpclient.RequestOptions{})
 	client.Fetch("https://example.com/page", httpclient.RequestOptions{})
 
-	if strings.Contains(errBuf.String(), "cookie_overwritten") {
-		t.Errorf("should not warn when value unchanged: %q", errBuf.String())
+	if got := logs.Entries(t); got != nil {
+		t.Errorf("should not log when value unchanged: %v", got)
 	}
 }
 

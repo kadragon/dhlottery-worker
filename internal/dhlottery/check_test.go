@@ -1,7 +1,6 @@
 package dhlottery
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -208,7 +207,7 @@ func TestCheckWinningFailures(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			noLedgerSleep(t)
-			logs := captureLogs(t)
+			logs := testutil.CaptureLogs(t)
 			stub := &testutil.StubDoer{Handler: testutil.Sequence(tc.responses...)}
 			results, ok := checkWinning(httpclient.NewWithDoer(stub), parseTime(t, "2025-12-15T10:00:00+09:00"))
 			if ok || len(results) != 0 {
@@ -239,7 +238,7 @@ func TestCheckWinningBadTotalFails(t *testing.T) {
 		"negative total later":      {page1, testutil.JSON(`{"data":{"total":-1,"list":[]}}`)},
 	} {
 		t.Run(name, func(t *testing.T) {
-			logs := captureLogs(t)
+			logs := testutil.CaptureLogs(t)
 			stub := &testutil.StubDoer{Handler: testutil.Sequence(responses...)}
 			results, ok := checkWinning(httpclient.NewWithDoer(stub), parseTime(t, "2025-12-15T10:00:00+09:00"))
 			if ok || len(results) != 0 {
@@ -564,39 +563,28 @@ func TestAggregateLedgerRetryExhausted(t *testing.T) {
 	}
 }
 
-// captureLogs routes warn/error logs into a buffer for the test's duration.
-func captureLogs(t *testing.T) *bytes.Buffer {
-	t.Helper()
-	var buf bytes.Buffer
-	logger.SetWriters(&buf, &buf)
-	t.Cleanup(func() { logger.SetWriters(os.Stdout, os.Stderr) })
-	return &buf
-}
-
 // logEvents returns the level of each logged line keyed by its event field.
-func logEvents(t *testing.T, buf *bytes.Buffer) map[string]string {
+func logEvents(t *testing.T, logs *testutil.Logs) map[string]string {
 	t.Helper()
 	events := map[string]string{}
-	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
-		var entry struct {
-			Level string `json:"level"`
-			Event string `json:"event"`
-		}
-		if line == "" || json.Unmarshal([]byte(line), &entry) != nil {
-			continue
-		}
-		events[entry.Event] = entry.Level
+	for _, entry := range logs.Entries(t) {
+		event, _ := entry[logger.FieldEvent].(string)
+		events[event], _ = entry["level"].(string)
 	}
 	return events
 }
 
 // assertLoggedWindow checks that every logged ledger failure names the window as
 // it was requested (YYYYMMDD).
-func assertLoggedWindow(t *testing.T, buf *bytes.Buffer) {
+func assertLoggedWindow(t *testing.T, logs *testutil.Logs) {
 	t.Helper()
-	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
-		if !strings.Contains(line, `"srchStrDt":"`+aggRecentStart+`"`) || !strings.Contains(line, `"srchEndDt":"20260608"`) {
-			t.Errorf("log lacks the requested window: %s", line)
+	entries := logs.Entries(t)
+	if len(entries) == 0 {
+		t.Error("nothing was logged")
+	}
+	for _, entry := range entries {
+		if entry["srchStrDt"] != aggRecentStart || entry["srchEndDt"] != "20260608" {
+			t.Errorf("log lacks the requested window: %v", entry)
 		}
 	}
 }
@@ -605,7 +593,7 @@ func assertLoggedWindow(t *testing.T, buf *bytes.Buffer) {
 // is reported at error level.
 func TestAggregateLedgerRetryAttemptLoggedAsWarn(t *testing.T) {
 	noLedgerSleep(t)
-	logs := captureLogs(t)
+	logs := testutil.CaptureLogs(t)
 	body := `{"data":{"total":1,"list":[{"ltGdsCd":"LO40","prchsQty":5}]}}`
 	stub := &testutil.StubDoer{Handler: testutil.Sequence(
 		testutil.StubResponse{Status: 503, Body: "busy"},
@@ -629,7 +617,7 @@ func TestAggregateLedgerRetryAttemptLoggedAsWarn(t *testing.T) {
 // final failure at error level.
 func TestAggregateLedgerRetryFailureLogLevels(t *testing.T) {
 	noLedgerSleep(t)
-	logs := captureLogs(t)
+	logs := testutil.CaptureLogs(t)
 	client, _ := checkClient(testutil.StubResponse{Status: 503, Body: "busy"})
 	if _, _, ok := aggregateLedgerIncremental(client, aggRecentStart, aggNow(t), nil); ok {
 		t.Fatal("expected ok=false after retry exhausted")
@@ -671,7 +659,7 @@ func TestAggregateLedgerPermanentFailureNotRetried(t *testing.T) {
 	for name, resp := range cases {
 		t.Run(name, func(t *testing.T) {
 			slept := noLedgerSleep(t)
-			logs := captureLogs(t)
+			logs := testutil.CaptureLogs(t)
 			client, stub := checkClient(resp)
 			if s, _, ok := aggregateLedgerIncremental(client, aggRecentStart, aggNow(t), nil); ok || s != (LedgerSummary{}) {
 				t.Errorf("expected (zero, false), got (%+v, %v)", s, ok)
@@ -731,7 +719,7 @@ func TestAggregateLedgerTotalAnomalyFails(t *testing.T) {
 	}
 	for name, handler := range cases {
 		t.Run(name, func(t *testing.T) {
-			logs := captureLogs(t)
+			logs := testutil.CaptureLogs(t)
 			stub := &testutil.StubDoer{Handler: handler}
 			if s, _, ok := aggregateLedgerIncremental(httpclient.NewWithDoer(stub), aggRecentStart, aggNow(t), nil); ok || s != (LedgerSummary{}) {
 				t.Errorf("expected (zero, false), got (%+v, %v)", s, ok)
@@ -799,7 +787,7 @@ func TestAggregateLedgerTotalAnomalyWarns(t *testing.T) {
 	}
 	for name, handler := range cases {
 		t.Run(name, func(t *testing.T) {
-			logs := captureLogs(t)
+			logs := testutil.CaptureLogs(t)
 			stub := &testutil.StubDoer{Handler: handler}
 			s, _, ok := aggregateLedgerIncremental(httpclient.NewWithDoer(stub), aggRecentStart, aggNow(t), nil)
 			if !ok || s.CumulativePurchase != 5000 {
@@ -850,22 +838,19 @@ func TestLedgerLogFields(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			noLedgerSleep(t)
-			logs := captureLogs(t)
+			logs := testutil.CaptureLogs(t)
 			client := httpclient.NewWithDoer(&testutil.StubDoer{Handler: testutil.Sequence(tc.responses...)})
 			fetchLedgerRows(client, "2026-06-01", "2026-06-08", 100)
 
-			decode := func(lines []string) (entries []map[string]any) {
-				for _, line := range lines {
-					var entry map[string]any
-					if err := json.Unmarshal([]byte(line), &entry); err != nil {
-						t.Fatalf("%v: %s", err, line)
-					}
-					delete(entry, "timestamp")
-					entries = append(entries, entry)
+			var want []map[string]any
+			for _, line := range tc.want {
+				var entry map[string]any
+				if err := json.Unmarshal([]byte(line), &entry); err != nil {
+					t.Fatalf("%v: %s", err, line)
 				}
-				return entries
+				want = append(want, entry)
 			}
-			got, want := decode(strings.Split(strings.TrimSpace(logs.String()), "\n")), decode(tc.want)
+			got := logs.Entries(t)
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("logs = %v\nwant   %v", got, want)
 			}
@@ -875,7 +860,7 @@ func TestLedgerLogFields(t *testing.T) {
 
 // A consistent response logs no anomaly.
 func TestAggregateLedgerConsistentTotalNoAnomaly(t *testing.T) {
-	logs := captureLogs(t)
+	logs := testutil.CaptureLogs(t)
 	client, _ := checkClient(testutil.StubResponse{Status: 200, Body: ledgerFixture(t)})
 	if _, _, ok := aggregateLedgerIncremental(client, aggRecentStart, aggNow(t), nil); !ok {
 		t.Fatal("expected ok=true")
@@ -889,7 +874,7 @@ func TestAggregateLedgerConsistentTotalNoAnomaly(t *testing.T) {
 // more must not yield a silently-truncated total: the window reports failure.
 func TestAggregateLedgerPageBackstopTruncated(t *testing.T) {
 	body := `{"data":{"total":1000000,"list":[{"ltGdsCd":"LO40","prchsQty":1,"ltWnAmt":0}]}}`
-	logs := captureLogs(t)
+	logs := testutil.CaptureLogs(t)
 	client, stub := checkClient(testutil.StubResponse{Status: 200, Body: body})
 	if s, _, ok := aggregateLedgerIncremental(client, aggRecentStart, aggNow(t), nil); ok || s != (LedgerSummary{}) {
 		t.Errorf("expected (zero, false) on page-backstop truncation, got (%+v, %v)", s, ok)
