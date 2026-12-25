@@ -105,9 +105,9 @@ func (f *fakeSmokeClient) AggregateLedgerIncremental(_ time.Time, prev *checkpoi
 	return dhlottery.LedgerSummary{}, &checkpoint.Checkpoint{Through: "2026-08-23"}, true
 }
 
-func (f *fakeSmokeClient) EmptyLedgerShapes(time.Time) (dhlottery.LedgerShapes, bool) {
+func (f *fakeSmokeClient) EmptyLedgerShapes(time.Time) dhlottery.LedgerShapes {
 	f.shapeCalls++
-	return dhlottery.LedgerShapes{Empty: map[string]int{`{"data": {}}`: 1}, Windows: 1}, true
+	return dhlottery.LedgerShapes{Empty: map[string]int{`{"data": {}}`: 1}, Days: 1}
 }
 
 func (f *fakeSmokeClient) Collector() *notify.Collector { return &f.collector }

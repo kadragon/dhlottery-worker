@@ -64,9 +64,8 @@ func (c *Client) AggregateLedgerIncremental(now time.Time, prev *checkpoint.Chec
 	return aggregateLedgerIncremental(c.http, LedgerStartDate(), now, prev)
 }
 
-// EmptyLedgerShapes describes the ledger bodies without rows over the lifetime
-// range by key names and JSON types only; false means LEDGER_START_DATE is
-// malformed.
-func (c *Client) EmptyLedgerShapes(now time.Time) (LedgerShapes, bool) {
-	return emptyLedgerShapes(c.http, LedgerStartDate(), now)
+// EmptyLedgerShapes describes the ledger bodies of the past week's days without
+// orders, by key names and JSON types only.
+func (c *Client) EmptyLedgerShapes(now time.Time) LedgerShapes {
+	return emptyLedgerShapes(c.http, now)
 }

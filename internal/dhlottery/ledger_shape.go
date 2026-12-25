@@ -12,28 +12,28 @@ import (
 	"github.com/kadragon/dhlottery-worker/internal/httpclient"
 )
 
-// LedgerShapes is what emptyLedgerShapes saw over the lifetime range.
+// emptyLedgerProbeDays is how many past days emptyLedgerShapes queries. Orders
+// fall on few days of a week, so most of them have no rows.
+const emptyLedgerProbeDays = 7
+
+// LedgerShapes is what emptyLedgerShapes saw.
 type LedgerShapes struct {
-	Empty   map[string]int // structure of an empty window's body → windows with it
-	Windows int            // windows queried
-	Failed  int            // windows without a 200 JSON object, left out of Empty
+	Empty  map[string]int // structure of an empty day's body → days with it
+	Days   int            // days queried
+	Failed int            // days without a 200 JSON object, left out of Empty
 }
 
-// emptyLedgerShapes queries page 1 of every ledger window in [startDate, now]
-// and describes the bodies that carry no rows, as the site sends them and
-// before any validation. It is a diagnostic for cmd/realtest, whose log is
-// public: a shape holds key names and JSON types only, never a value.
-func emptyLedgerShapes(client *httpclient.Client, startDate string, now time.Time) (LedgerShapes, bool) {
-	start, ok := validLedgerStart(startDate)
-	if !ok {
-		return LedgerShapes{}, false
-	}
+// emptyLedgerShapes queries each of the days before now on its own and describes
+// the bodies that carry no rows, as the site sends them and before any
+// validation. It is a diagnostic for cmd/realtest, whose log is public: a shape
+// holds key names and JSON types only, never a value.
+func emptyLedgerShapes(client *httpclient.Client, now time.Time) LedgerShapes {
 	shapes := LedgerShapes{Empty: map[string]int{}}
 	today := datekst.FormatKstYmd(now)
-	for from := start; from <= today; from = datekst.AddDaysToYmd(from, ledgerWindowDays) {
-		end := min(datekst.AddDaysToYmd(from, ledgerWindowDays-1), today)
-		w := ledgerWindow{strDt: compactYmd(from), endDt: compactYmd(end), perPage: 100}
-		shapes.Windows++
+	for ago := emptyLedgerProbeDays; ago > 0; ago-- {
+		day := compactYmd(datekst.AddDaysToYmd(today, -ago))
+		w := ledgerWindow{strDt: day, endDt: day, perPage: 100}
+		shapes.Days++
 		resp, err := w.requestPage(client, 1)
 		var body map[string]json.RawMessage
 		if err != nil || resp.Status != 200 || resp.JSON(&body) != nil || body == nil {
@@ -44,7 +44,7 @@ func emptyLedgerShapes(client *httpclient.Client, startDate string, now time.Tim
 			shapes.Empty[shape]++
 		}
 	}
-	return shapes, true
+	return shapes
 }
 
 // emptyLedgerShape describes a ledger body; empty=false means it has rows.

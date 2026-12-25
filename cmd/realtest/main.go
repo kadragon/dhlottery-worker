@@ -4,9 +4,13 @@
 // round JSON parse), the previous-week winning check, and the lifetime ledger
 // aggregate (full scan, then a resume from the gist checkpoint when one is
 // configured), and the structure of empty ledger responses — and prints the
-// collected notifications instead of sending them. It NEVER purchases lotto,
-// reserves pension, sends Telegram, or writes the gist checkpoint, so it is
-// safe to run any time.
+// types of the collected notifications instead of sending them. It NEVER
+// purchases lotto, reserves pension, sends Telegram, or writes the gist
+// checkpoint, so it is safe to run any time.
+//
+// The workflow log is public: print pass/fail, counts, dates and structure
+// only, never an amount, an account value or text from the site
+// (TestOutputHoldsNoAccountValue).
 package main
 
 import (
@@ -17,9 +21,10 @@ import (
 	"time"
 
 	"github.com/kadragon/dhlottery-worker/internal/checkpoint"
+	"github.com/kadragon/dhlottery-worker/internal/dherr"
 	"github.com/kadragon/dhlottery-worker/internal/dhlottery"
 	"github.com/kadragon/dhlottery-worker/internal/env"
-	"github.com/kadragon/dhlottery-worker/internal/format"
+	"github.com/kadragon/dhlottery-worker/internal/logger"
 	"github.com/kadragon/dhlottery-worker/internal/notify"
 )
 
@@ -28,7 +33,7 @@ type smokeClient interface {
 	GetAccountInfo() (dhlottery.AccountInfo, error)
 	CheckWinning(time.Time) ([]dhlottery.WinningResult, bool)
 	AggregateLedgerIncremental(now time.Time, prev *checkpoint.Checkpoint) (dhlottery.LedgerSummary, *checkpoint.Checkpoint, bool)
-	EmptyLedgerShapes(now time.Time) (dhlottery.LedgerShapes, bool)
+	EmptyLedgerShapes(now time.Time) dhlottery.LedgerShapes
 	Collector() *notify.Collector
 }
 
@@ -50,6 +55,7 @@ func main() {
 // run validates the environment then runs the read-only checks. Returns 1 if
 // the environment is invalid, otherwise the result of the checks.
 func run() int {
+	logger.SetDebug(false) // debug entries hold the balance and redirect targets
 	if err := validateEnv(); err != nil {
 		fmt.Println("❌ env:", err)
 		return 1
@@ -57,45 +63,47 @@ func run() int {
 	return runChecks()
 }
 
+// errCode names err by its code: a message can quote the site or an amount.
+func errCode(err error) string {
+	if code := dherr.Code(err); code != "" {
+		return code
+	}
+	return "no error code (transport failure)"
+}
+
 func defaultRunChecks() int {
 	c := newClient()
 
 	fmt.Println("== 1) Login (RSA + cookie session) ==")
 	if err := c.Login(); err != nil {
-		fmt.Println("❌ login failed:", err)
+		fmt.Println("❌ login failed:", errCode(err))
 		return 1
 	}
 	fmt.Println("✅ login ok")
 
 	fmt.Println("\n== 2) GetAccountInfo (balance + round JSON parse) ==")
-	if info, err := c.GetAccountInfo(); err != nil {
-		fmt.Println("❌ account info failed:", err)
+	if _, err := c.GetAccountInfo(); err != nil {
+		fmt.Println("❌ account info failed:", errCode(err))
 		return 1
-	} else {
-		fmt.Printf("✅ balance=%d KRW  currentRound=%d\n", info.Balance, info.CurrentRound)
 	}
+	fmt.Println("✅ balance and round parsed")
 
 	fmt.Println("\n== 3) CheckWinning (previous week, lotto + pension) ==")
 	wins, winsOK := c.CheckWinning(nowFn())
 	if !winsOK {
 		fmt.Println("  ❌ winning check failed")
-	} else if len(wins) == 0 {
-		fmt.Println("✅ checked — no wins in the previous week")
-	}
-	for _, w := range wins {
-		fmt.Printf("  🎉 %s round=%d rank=%d prize=%d\n", w.Product, w.RoundNumber, w.Rank, w.PrizeAmount)
+	} else {
+		fmt.Printf("✅ checked — winning rows: %d\n", len(wins))
 	}
 
-	fmt.Println("\n== 4) AggregateLedgerIncremental (production path, no checkpoint → full scan; lifetime cumulative — verify vs real account) ==")
+	fmt.Println("\n== 4) AggregateLedgerIncremental (production path, no checkpoint → full scan) ==")
 	startDate := dhlottery.LedgerStartDate() // for the output; the ledger reads its own
 	now := nowFn()
 	s, next, ok := c.AggregateLedgerIncremental(now, nil)
 	if !ok {
 		fmt.Printf("  ❌ ledger aggregate lookup failed (start=%s)\n", startDate)
 	} else {
-		net := s.CumulativeWinning - s.CumulativePurchase
-		fmt.Printf("  start=%s  누적 구매=%s  누적 당첨=%s  결산=%s\n",
-			startDate, format.Currency(s.CumulativePurchase), format.Currency(s.CumulativeWinning), format.Currency(net))
+		fmt.Printf("  ✅ full scan complete (start=%s)\n", startDate)
 		if next != nil {
 			fmt.Printf("  settled through=%s (checkpoint NOT saved)\n", next.Through)
 		}
@@ -115,25 +123,20 @@ func defaultRunChecks() int {
 		fmt.Println("(none)")
 	}
 	for _, p := range payloads {
-		fmt.Printf("  [%s] %s — %s\n", p.Type, p.Title, p.Message)
+		fmt.Printf("  [%s]\n", p.Type)
 	}
 	return 0
 }
 
-// printEmptyLedgerShapes prints how the site answers ledger windows without
-// rows. The workflow log is public, so it prints structure and never a value.
+// printEmptyLedgerShapes prints how the site answers a day without orders.
 func printEmptyLedgerShapes(c smokeClient, now time.Time) {
-	shapes, ok := c.EmptyLedgerShapes(now)
-	if !ok {
-		fmt.Println("  ❌ skipped — malformed LEDGER_START_DATE")
-		return
-	}
-	fmt.Printf("  windows=%d  failed=%d\n", shapes.Windows, shapes.Failed)
+	shapes := c.EmptyLedgerShapes(now)
+	fmt.Printf("  days=%d  failed=%d\n", shapes.Days, shapes.Failed)
 	if len(shapes.Empty) == 0 {
-		fmt.Println("  no empty window")
+		fmt.Println("  no empty day")
 	}
 	for _, shape := range slices.Sorted(maps.Keys(shapes.Empty)) {
-		fmt.Printf("  %d empty window(s): %s\n", shapes.Empty[shape], shape)
+		fmt.Printf("  %d empty day(s): %s\n", shapes.Empty[shape], shape)
 	}
 }
 
@@ -169,9 +172,8 @@ func compareResume(c smokeClient, startDate string, now time.Time, full dhlotter
 		return 1
 	}
 	if inc != full {
-		fmt.Printf("  ❌ mismatch: incremental 구매=%s 당첨=%s vs full 구매=%s 당첨=%s\n",
-			format.Currency(inc.CumulativePurchase), format.Currency(inc.CumulativeWinning),
-			format.Currency(full.CumulativePurchase), format.Currency(full.CumulativeWinning))
+		fmt.Printf("  ❌ mismatch: incremental vs full scan (purchase differs=%t, winning differs=%t)\n",
+			inc.CumulativePurchase != full.CumulativePurchase, inc.CumulativeWinning != full.CumulativeWinning)
 		return 1
 	}
 	fmt.Println("  ✅ incremental totals match the full scan")

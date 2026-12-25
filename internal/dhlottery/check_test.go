@@ -893,3 +893,15 @@ func TestAggregateLedgerPageBackstopTruncated(t *testing.T) {
 		t.Errorf("expected %d requests (page backstop), got %d", ledgerMaxPages, len(stub.Requests))
 	}
 }
+
+// Run logs are public: an amount the ledger parser rejects must not be quoted.
+func TestLedgerParseErrorHidesAmount(t *testing.T) {
+	logs := testutil.CaptureLogs(t)
+	client, _ := checkClient(testutil.JSON(`{"data":{"total":1,"list":[{"ltWnAmt":7654321.5}]}}`))
+	if _, ok := checkWinning(client, aggNow(t)); ok {
+		t.Error("ok = true, want false for an unparseable amount")
+	}
+	if out := logs.String(); !strings.Contains(out, "ltWnAmt") || strings.Contains(out, "7654321") {
+		t.Errorf("logs = %s, want the field name without its value", out)
+	}
+}

@@ -224,7 +224,7 @@ func (g gist) readCheckpoint() (*Checkpoint, logger.Fields) {
 	}
 	var cp Checkpoint
 	if err := json.Unmarshal([]byte(file.Content), &cp); err != nil {
-		return nil, errorFields(err)
+		return nil, errorFields(httpclient.StripJSONValue(err)) // the value can be a total
 	}
 	if cp.Version != schemaVersion {
 		return nil, errorFields(fmt.Errorf("checkpoint schema version %d, want %d", cp.Version, schemaVersion))

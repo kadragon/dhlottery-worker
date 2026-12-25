@@ -51,9 +51,9 @@ func (r *Response) Text() string {
 	return string(r.body)
 }
 
-// JSON unmarshals the UTF-8 body into v.
+// JSON unmarshals the UTF-8 body into v. Its error holds no value of the body.
 func (r *Response) JSON(v any) error {
-	return json.Unmarshal(r.body, v)
+	return StripJSONValue(json.Unmarshal(r.body, v))
 }
 
 // Client manages cookies across requests.
