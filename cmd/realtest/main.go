@@ -3,14 +3,17 @@
 // read-only paths — login (RSA + cookie session), account info (balance +
 // round JSON parse), the previous-week winning check, and the lifetime ledger
 // aggregate (full scan, then a resume from the gist checkpoint when one is
-// configured) — and prints the collected notifications instead of sending
-// them. It NEVER purchases lotto, reserves pension, sends Telegram, or writes
-// the gist checkpoint, so it is safe to run any time.
+// configured), and the structure of empty ledger responses — and prints the
+// collected notifications instead of sending them. It NEVER purchases lotto,
+// reserves pension, sends Telegram, or writes the gist checkpoint, so it is
+// safe to run any time.
 package main
 
 import (
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/kadragon/dhlottery-worker/internal/checkpoint"
@@ -25,6 +28,7 @@ type smokeClient interface {
 	GetAccountInfo() (dhlottery.AccountInfo, error)
 	CheckWinning(time.Time) ([]dhlottery.WinningResult, bool)
 	AggregateLedgerIncremental(now time.Time, prev *checkpoint.Checkpoint) (dhlottery.LedgerSummary, *checkpoint.Checkpoint, bool)
+	EmptyLedgerShapes(now time.Time) (dhlottery.LedgerShapes, bool)
 	Collector() *notify.Collector
 }
 
@@ -97,7 +101,10 @@ func defaultRunChecks() int {
 		}
 	}
 
-	fmt.Println("\n== 5) Checkpoint resume (gist read-only; incremental must equal the full scan) ==")
+	fmt.Println("\n== 5) Empty ledger response structure (key names and JSON types only) ==")
+	printEmptyLedgerShapes(c, now)
+
+	fmt.Println("\n== 6) Checkpoint resume (gist read-only; incremental must equal the full scan) ==")
 	if code := compareResume(c, startDate, now, s, ok); code != 0 {
 		return code
 	}
@@ -111,6 +118,23 @@ func defaultRunChecks() int {
 		fmt.Printf("  [%s] %s — %s\n", p.Type, p.Title, p.Message)
 	}
 	return 0
+}
+
+// printEmptyLedgerShapes prints how the site answers ledger windows without
+// rows. The workflow log is public, so it prints structure and never a value.
+func printEmptyLedgerShapes(c smokeClient, now time.Time) {
+	shapes, ok := c.EmptyLedgerShapes(now)
+	if !ok {
+		fmt.Println("  ❌ skipped — malformed LEDGER_START_DATE")
+		return
+	}
+	fmt.Printf("  windows=%d  failed=%d\n", shapes.Windows, shapes.Failed)
+	if len(shapes.Empty) == 0 {
+		fmt.Println("  no empty window")
+	}
+	for _, shape := range slices.Sorted(maps.Keys(shapes.Empty)) {
+		fmt.Printf("  %d empty window(s): %s\n", shapes.Empty[shape], shape)
+	}
 }
 
 // compareResume replays the production resume path from the stored gist

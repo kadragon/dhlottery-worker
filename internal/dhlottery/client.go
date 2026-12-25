@@ -63,3 +63,10 @@ func (c *Client) CheckWinning(now time.Time) ([]WinningResult, bool) {
 func (c *Client) AggregateLedgerIncremental(now time.Time, prev *checkpoint.Checkpoint) (LedgerSummary, *checkpoint.Checkpoint, bool) {
 	return aggregateLedgerIncremental(c.http, LedgerStartDate(), now, prev)
 }
+
+// EmptyLedgerShapes describes the ledger bodies without rows over the lifetime
+// range by key names and JSON types only; false means LEDGER_START_DATE is
+// malformed.
+func (c *Client) EmptyLedgerShapes(now time.Time) (LedgerShapes, bool) {
+	return emptyLedgerShapes(c.http, LedgerStartDate(), now)
+}
