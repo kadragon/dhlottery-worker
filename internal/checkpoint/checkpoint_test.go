@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -419,5 +420,95 @@ func TestSaveUndeliveredUnconfigured(t *testing.T) {
 	}
 	if len(stub.Requests) != 0 {
 		t.Errorf("expected no request when unconfigured, got %d", len(stub.Requests))
+	}
+}
+
+// The gist counts as set up only with both the token and the ID.
+func TestConfigured(t *testing.T) {
+	configure(t)
+	if !Configured() {
+		t.Error("Configured = false with both variables set")
+	}
+	for _, unset := range []string{"GIST_TOKEN", "GIST_ID"} {
+		t.Run(unset, func(t *testing.T) {
+			configure(t)
+			t.Setenv(unset, "")
+			if Configured() {
+				t.Errorf("Configured = true without %s", unset)
+			}
+		})
+	}
+}
+
+// Every failure is logged once as a whole entry: its event, and the error or the
+// HTTP status.
+func TestFailureLogEntries(t *testing.T) {
+	type operation struct {
+		call                  func() bool
+		level, message, event string
+	}
+	load := operation{func() bool { return Load() != nil },
+		"warn", "Ledger checkpoint load failed; falling back to full scan", "checkpoint_load_failed"}
+	save := operation{func() bool { return Save(Checkpoint{}) },
+		"error", "Ledger checkpoint save failed (non-fatal)", "checkpoint_save_failed"}
+	undelivered := operation{func() bool { return SaveUndelivered("x") },
+		"error", "Undelivered notification save failed (non-fatal)", "undelivered_save_failed"}
+	forbidden := testutil.StubResponse{Status: 403, Body: "{}"}
+
+	cases := map[string]struct {
+		op     operation
+		reply  testutil.StubResponse // zero means a transport error
+		reason any                   // the logged error, or the logged status
+	}{
+		"load transport":        {load, testutil.StubResponse{}, errTransient.Error()},
+		"load status":           {load, forbidden, 403.0},
+		"load 2xx but not 200":  {load, testutil.StubResponse{Status: 204}, 204.0},
+		"load bad gist":         {load, testutil.JSON("{"), "unexpected EOF"},
+		"load missing file":     {load, testutil.JSON("{}"), "gist file ledger-checkpoint.json not found"},
+		"load bad content":      {load, testutil.JSON(gistBody(t, "{")), "unexpected end of JSON input"},
+		"load schema version":   {load, testutil.JSON(gistBody(t, `{"version":99}`)), "checkpoint schema version 99, want 1"},
+		"save transport":        {save, testutil.StubResponse{}, errTransient.Error()},
+		"save status":           {save, forbidden, 403.0},
+		"undelivered transport": {undelivered, testutil.StubResponse{}, errTransient.Error()},
+		"undelivered status":    {undelivered, forbidden, 403.0},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			configure(t)
+			install(t, func(int, testutil.RecordedRequest) (testutil.StubResponse, error) {
+				if tc.reply.Status == 0 {
+					return testutil.StubResponse{}, errTransient
+				}
+				return tc.reply, nil
+			})
+			var logged bytes.Buffer
+			logger.SetWriters(&logged, &logged)
+			t.Cleanup(func() { logger.SetWriters(os.Stdout, os.Stderr) })
+
+			if tc.op.call() {
+				t.Fatal("the call succeeded, want a failure")
+			}
+
+			want := map[string]any{"level": tc.op.level, "message": tc.op.message, logger.FieldEvent: tc.op.event}
+			if _, isError := tc.reason.(string); isError {
+				want[logger.FieldError] = tc.reason
+			} else {
+				want[logger.FieldStatus] = tc.reason
+			}
+			var failures []map[string]any
+			for line := range strings.Lines(logged.String()) {
+				var entry map[string]any
+				if err := json.Unmarshal([]byte(line), &entry); err != nil {
+					t.Fatal(err)
+				}
+				delete(entry, "timestamp")
+				if entry[logger.FieldEvent] != "checkpoint_retry" {
+					failures = append(failures, entry)
+				}
+			}
+			if !reflect.DeepEqual(failures, []map[string]any{want}) {
+				t.Errorf("failure log = %v, want only %v", failures, want)
+			}
+		})
 	}
 }

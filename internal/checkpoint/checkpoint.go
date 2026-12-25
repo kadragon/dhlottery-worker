@@ -73,15 +73,27 @@ type gistPayload struct {
 	Files map[string]gistFile `json:"files"`
 }
 
-// credentials returns the gist token and id; ok is false when either is unset,
-// meaning checkpointing is disabled.
-func credentials() (token, id string, ok bool) {
+// gist is the secret gist that holds the files, with the token to reach it.
+type gist struct {
+	token, id string
+}
+
+// configuredGist returns the gist named by GIST_TOKEN and GIST_ID; ok is false
+// when either is unset, meaning checkpointing is disabled.
+func configuredGist() (g gist, ok bool) {
 	token, tokenErr := env.Get("GIST_TOKEN")
 	id, idErr := env.Get("GIST_ID")
 	if tokenErr != nil || idErr != nil {
-		return "", "", false
+		return gist{}, false
 	}
-	return token, id, true
+	return gist{token: token, id: id}, true
+}
+
+// Configured reports whether a gist is set up, so a caller can tell a disabled
+// checkpoint from one that failed to load: Load returns nil for both.
+func Configured() bool {
+	_, ok := configuredGist()
+	return ok
 }
 
 // requestWithRetry sends the request, retrying once on a transport error, an
@@ -90,11 +102,11 @@ func credentials() (token, id string, ok bool) {
 // waits retryDelay, or the rate-limit wait GitHub asks for when that is at
 // most maxRateLimitWait; a longer one is not retried (the second attempt
 // would fail the same way).
-func requestWithRetry(method, token, id string, body []byte) (*http.Response, error) {
+func (g gist) requestWithRetry(method string, body []byte) (*http.Response, error) {
 	var resp *http.Response
 	var err error
 	httpclient.Retry([]time.Duration{retryDelay}, sleep, func(_ int, final bool) (bool, time.Duration) {
-		resp, err = request(method, token, id, body) //nolint:bodyclose // closed here before a retry; the final resp is returned for the caller to close
+		resp, err = g.request(method, body) //nolint:bodyclose // closed here before a retry; the final resp is returned for the caller to close
 		var wait time.Duration
 		if err == nil {
 			var limited bool
@@ -151,16 +163,16 @@ func rateLimitWait(resp *http.Response) (time.Duration, bool) {
 	return 0, resp.StatusCode == http.StatusTooManyRequests
 }
 
-func request(method, token, id string, body []byte) (*http.Response, error) {
+func (g gist) request(method string, body []byte) (*http.Response, error) {
 	var reader io.Reader
 	if body != nil {
 		reader = bytes.NewReader(body)
 	}
-	req, err := http.NewRequestWithContext(context.Background(), method, gistsURL+id, reader)
+	req, err := http.NewRequestWithContext(context.Background(), method, gistsURL+g.id, reader)
 	if err != nil {
 		return nil, httpclient.StripURL(err)
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Authorization", "Bearer "+g.token)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	req.Header.Set("User-Agent", "dhlottery-worker") // GitHub asks for an identifying UA
@@ -171,56 +183,57 @@ func request(method, token, id string, body []byte) (*http.Response, error) {
 	return resp, httpclient.StripURL(err) // the URL embeds the secret gist ID
 }
 
-func loadFailed(err error) {
-	logger.Warn("Ledger checkpoint load failed; falling back to full scan", logger.Fields{
-		logger.FieldEvent: "checkpoint_load_failed", logger.FieldError: err.Error(),
-	})
-}
-
 // Load reads the checkpoint from the gist. It returns nil when checkpointing
 // is unconfigured or on any fetch/parse error; the caller then does a full scan.
 func Load() *Checkpoint {
-	token, id, ok := credentials()
+	g, ok := configuredGist()
 	if !ok {
 		logger.Info("Ledger checkpoint disabled (GIST_TOKEN/GIST_ID unset)", logger.Fields{
 			logger.FieldEvent: "checkpoint_disabled",
 		})
 		return nil
 	}
-
-	resp, err := requestWithRetry(http.MethodGet, token, id, nil)
-	if err != nil {
-		loadFailed(err)
+	cp, failure := g.readCheckpoint()
+	if failure != nil {
+		failure[logger.FieldEvent] = "checkpoint_load_failed"
+		logger.Warn("Ledger checkpoint load failed; falling back to full scan", failure)
 		return nil
+	}
+	return cp
+}
+
+// readCheckpoint fetches and decodes the checkpoint file. It returns the failure
+// as log fields, or nil on success.
+func (g gist) readCheckpoint() (*Checkpoint, logger.Fields) {
+	resp, err := g.requestWithRetry(http.MethodGet, nil)
+	if err != nil {
+		return nil, errorFields(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		logger.Warn("Ledger checkpoint load failed; falling back to full scan", logger.Fields{
-			logger.FieldEvent: "checkpoint_load_failed", logger.FieldStatus: resp.StatusCode,
-		})
-		return nil
+		return nil, logger.Fields{logger.FieldStatus: resp.StatusCode}
 	}
 
-	var gist gistPayload
-	if err := json.NewDecoder(resp.Body).Decode(&gist); err != nil {
-		loadFailed(err)
-		return nil
+	var payload gistPayload
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return nil, errorFields(err)
 	}
-	file, found := gist.Files[fileName]
+	file, found := payload.Files[fileName]
 	if !found {
-		loadFailed(errors.New("gist file " + fileName + " not found"))
-		return nil
+		return nil, errorFields(errors.New("gist file " + fileName + " not found"))
 	}
 	var cp Checkpoint
 	if err := json.Unmarshal([]byte(file.Content), &cp); err != nil {
-		loadFailed(err)
-		return nil
+		return nil, errorFields(err)
 	}
 	if cp.Version != schemaVersion {
-		loadFailed(fmt.Errorf("checkpoint schema version %d, want %d", cp.Version, schemaVersion))
-		return nil
+		return nil, errorFields(fmt.Errorf("checkpoint schema version %d, want %d", cp.Version, schemaVersion))
 	}
-	return &cp
+	return &cp, nil
+}
+
+func errorFields(err error) logger.Fields {
+	return logger.Fields{logger.FieldError: err.Error()}
 }
 
 // saveFailed logs a non-fatal save failure and returns false.
@@ -233,7 +246,7 @@ func saveFailed(fields logger.Fields) bool {
 // Save writes cp to the gist. Returns false (after logging) when unconfigured
 // or on any error; never aborts the caller.
 func Save(cp Checkpoint) bool {
-	token, id, ok := credentials()
+	g, ok := configuredGist()
 	if !ok {
 		return false
 	}
@@ -241,9 +254,9 @@ func Save(cp Checkpoint) bool {
 	cp.Version = schemaVersion
 	content, err := json.Marshal(cp)
 	if err != nil {
-		return saveFailed(logger.Fields{logger.FieldError: err.Error()})
+		return saveFailed(errorFields(err))
 	}
-	if failure := patchFile(token, id, fileName, string(content)); failure != nil {
+	if failure := g.writeFile(fileName, string(content)); failure != nil {
 		return saveFailed(failure)
 	}
 	logger.Info("Ledger checkpoint saved", logger.Fields{
@@ -257,14 +270,14 @@ func Save(cp Checkpoint) bool {
 // private (this repo's run logs are public). Returns false (after logging,
 // never the content) when unconfigured or on any error; never aborts the caller.
 func SaveUndelivered(content string) bool {
-	token, id, ok := credentials()
+	g, ok := configuredGist()
 	if !ok {
 		logger.Warn("Undelivered notification not saved (GIST_TOKEN/GIST_ID unset)", logger.Fields{
 			logger.FieldEvent: "undelivered_save_skipped",
 		})
 		return false
 	}
-	if failure := patchFile(token, id, undeliveredFileName, content); failure != nil {
+	if failure := g.writeFile(undeliveredFileName, content); failure != nil {
 		failure[logger.FieldEvent] = "undelivered_save_failed"
 		logger.Error("Undelivered notification save failed (non-fatal)", failure)
 		return false
@@ -275,16 +288,16 @@ func SaveUndelivered(content string) bool {
 	return true
 }
 
-// patchFile overwrites one gist file; a PATCH leaves the gist's other files
+// writeFile overwrites one gist file; a PATCH leaves the gist's other files
 // intact. It returns the failure as log fields, or nil on success.
-func patchFile(token, id, name, content string) logger.Fields {
+func (g gist) writeFile(name, content string) logger.Fields {
 	body, err := json.Marshal(gistPayload{Files: map[string]gistFile{name: {Content: content}}})
 	if err != nil {
-		return logger.Fields{logger.FieldError: err.Error()}
+		return errorFields(err)
 	}
-	resp, err := requestWithRetry(http.MethodPatch, token, id, body)
+	resp, err := g.requestWithRetry(http.MethodPatch, body)
 	if err != nil {
-		return logger.Fields{logger.FieldError: err.Error()}
+		return errorFields(err)
 	}
 	_ = resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {

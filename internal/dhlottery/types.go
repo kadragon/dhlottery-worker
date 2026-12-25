@@ -62,6 +62,11 @@ type elResultBase struct {
 	ResultMsg  string `json:"resultMsg"`
 }
 
+func (r elResultBase) result() elResultBase { return r }
+
+// elAnswer is a decoded EL answer. Embedding elResultBase satisfies it.
+type elAnswer interface{ result() elResultBase }
+
 type elRoundRemainTimeResponse struct {
 	elResultBase
 	Round    string `json:"ROUND"`

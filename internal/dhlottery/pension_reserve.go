@@ -29,6 +29,7 @@ const (
 	// Empty frmAuto serialization accepted as-is for session-scoped queries.
 	frmAutoSerialized = "ROUND=&SEL_NO=&BUY_CNT=&AUTO_SEL_SET=&SEL_CLASS=&ACCS_TYPE=01"
 	ticketCount       = 5
+	elSuccessCode     = "100"
 
 	titlePensionFail  = "연금복권 예약 실패"
 	titlePensionSkip  = "연금복권 예약 건너뜀"
@@ -152,7 +153,7 @@ func fetchRoundRemainTime(client *httpclient.Client) (roundInfo, error) {
 	if err := resp.JSON(&data); err != nil {
 		return roundInfo{}, err
 	}
-	if data.ResultCode != "100" {
+	if data.ResultCode != elSuccessCode {
 		return roundInfo{}, dherr.New(fmt.Sprintf("Round remain time API failed: %s %s", data.ResultCode, data.ResultMsg), data.ResultCode)
 	}
 
@@ -172,7 +173,11 @@ func fetchRoundRemainTime(client *httpclient.Client) (roundInfo, error) {
 	}, nil
 }
 
-func postEncrypted(client *httpclient.Client, endpoint, plainForm string, out any) error {
+// postEncrypted posts plainForm as an encrypted EL call about targetRound and
+// decodes the answer into out. An answer whose resultCode is not success is
+// returned as a reserveStop that starts with refusal, so on a nil error out
+// always holds a successful answer.
+func postEncrypted(client *httpclient.Client, endpoint, plainForm string, targetRound int, refusal string, out elAnswer) error {
 	sessionID, err := getSessionID(client)
 	if err != nil {
 		return err
@@ -206,17 +211,21 @@ func postEncrypted(client *httpclient.Client, endpoint, plainForm string, out an
 	if err != nil {
 		return err
 	}
-	return json.Unmarshal([]byte(decrypted), out)
+	if err := json.Unmarshal([]byte(decrypted), out); err != nil {
+		return err
+	}
+	if result := out.result(); result.ResultCode != elSuccessCode {
+		return refused(refusal, result, targetRound)
+	}
+	return nil
 }
 
 // verifyDeposit returns the deposit once it covers the reserve.
 func verifyDeposit(client *httpclient.Client, targetRound int) (int, error) {
 	var data elDepositResponse
-	if err := postEncrypted(client, checkDepositURL, frmAutoSerialized, &data); err != nil {
+	if err := postEncrypted(client, checkDepositURL, frmAutoSerialized, targetRound,
+		"연금복권 예치금 조회에 실패했습니다", &data); err != nil {
 		return 0, err
-	}
-	if data.ResultCode != "100" {
-		return 0, refused("연금복권 예치금 조회에 실패했습니다", data.elResultBase, targetRound)
 	}
 
 	deposit, err := strconv.Atoi(data.Deposit)
@@ -245,11 +254,9 @@ func verifyDeposit(client *httpclient.Client, targetRound int) (int, error) {
 // checkForDuplicates returns nil when the target round is still free to reserve.
 func checkForDuplicates(client *httpclient.Client, ri roundInfo, deposit int) error {
 	var data elCheckMyReserveResponse
-	if err := postEncrypted(client, checkMyReserveURL, buildReserveFormPayload(ri, deposit, ""), &data); err != nil {
+	if err := postEncrypted(client, checkMyReserveURL, buildReserveFormPayload(ri, deposit, ""), ri.nextRound,
+		"연금복권 중복 예약 확인에 실패했습니다", &data); err != nil {
 		return err
-	}
-	if data.ResultCode != "100" {
-		return refused("연금복권 중복 예약 확인에 실패했습니다", data.elResultBase, ri.nextRound)
 	}
 
 	var duplicates []string
@@ -272,11 +279,9 @@ func checkForDuplicates(client *httpclient.Client, ri roundInfo, deposit int) er
 // submitReservation places the reserve and returns its order number.
 func submitReservation(client *httpclient.Client, ri roundInfo, deposit int) (orderNo string, err error) {
 	var data elAddMyReserveResponse
-	if err := postEncrypted(client, addMyReserveURL, buildReserveFormPayload(ri, deposit, ri.nextDrawDateDot), &data); err != nil {
+	if err := postEncrypted(client, addMyReserveURL, buildReserveFormPayload(ri, deposit, ri.nextDrawDateDot), ri.nextRound,
+		"연금복권 예약 요청에 실패했습니다", &data); err != nil {
 		return "", err
-	}
-	if data.ResultCode != "100" {
-		return "", refused("연금복권 예약 요청에 실패했습니다", data.elResultBase, ri.nextRound)
 	}
 	return data.ReserveOrderNo, nil
 }

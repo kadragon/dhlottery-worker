@@ -44,7 +44,7 @@ func preparePurchase(client *httpclient.Client) (PurchaseReadyResponse, error) {
 		return ready, err
 	}
 	if resp.Status != 200 {
-		return ready, dherr.NewPurchase("Purchase ready failed: "+strconv.Itoa(resp.Status), "PURCHASE_READY_FAILED")
+		return ready, dherr.New("Purchase ready failed: "+strconv.Itoa(resp.Status), "PURCHASE_READY_FAILED")
 	}
 	if err := resp.JSON(&ready); err != nil {
 		return ready, err
@@ -91,7 +91,7 @@ func executePurchase(client *httpclient.Client, ready PurchaseReadyResponse, rou
 		return result, err
 	}
 	if resp.Status != 200 {
-		return result, dherr.NewPurchase("Purchase execution failed: "+strconv.Itoa(resp.Status), "PURCHASE_EXECUTION_FAILED")
+		return result, dherr.New("Purchase execution failed: "+strconv.Itoa(resp.Status), "PURCHASE_EXECUTION_FAILED")
 	}
 	if err := resp.JSON(&result); err != nil {
 		return result, err

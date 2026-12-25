@@ -49,13 +49,13 @@ cmd/worker/main.go              ← GitHub Actions entry point (run() int)
 | `internal/dhlottery/pension_reserve.go` | Pension 720+ | `reservePensionNextWeek()` |
 | `internal/dhlottery/pension_crypto.go` | Encryption | `EncryptElQ`/`DecryptElQ` |
 | `internal/dhlottery/check.go` | Winning check, ledger aggregation | `checkWinning()`, `LedgerStartDate()`, `aggregateLedgerIncremental()` |
-| `internal/checkpoint` | Ledger checkpoint + undelivered notification in secret gist | `Checkpoint`, `Load`, `Save`, `SaveUndelivered` |
+| `internal/checkpoint` | Ledger checkpoint + undelivered notification in secret gist | `Checkpoint`, `Configured`, `Load`, `Save`, `SaveUndelivered` |
 | `internal/httpclient` | HTTP client | `New`, `NewWithDoer`, `Client`, `Response` |
 | `internal/notify/telegram.go` | Telegram API | `SendCombinedNotification`, `FormatCombined` |
 | `internal/notify/collector.go` | Collect payloads | `Collector` |
 | `internal/logger` | Logging | `Debug`/`Info`/`Warn`/`Error` (JSON line) |
 | `internal/env` | Env boundary | `Get`, `Validate` |
-| `internal/dherr` | Error types | `Error`, `New`/`NewAuth`/`NewPurchase`, `WrapAuth` |
+| `internal/dherr` | Error types | `Error`, `New`/`NewAuth`, `WrapAuth` |
 | `internal/format` | Formatting | `KoreanNumber`, `Currency` |
 | `internal/datekst` | Date helpers | KST date utilities |
 | `internal/constants` | Business constants | Amounts, counts, User-Agent |
