@@ -63,3 +63,9 @@ func (c *Client) CheckWinning(now time.Time) ([]WinningResult, bool) {
 func (c *Client) AggregateLedgerIncremental(now time.Time, prev *checkpoint.Checkpoint) (LedgerSummary, *checkpoint.Checkpoint, bool) {
 	return aggregateLedgerIncremental(c.http, LedgerStartDate(), now, prev)
 }
+
+// EmptyLedgerShapes describes the ledger bodies of the past week's days without
+// orders, by key names and JSON types only.
+func (c *Client) EmptyLedgerShapes(now time.Time) LedgerShapes {
+	return emptyLedgerShapes(c.http, now)
+}

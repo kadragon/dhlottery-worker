@@ -49,16 +49,28 @@ func (w ledgerWindow) requestPage(client *httpclient.Client, page int) (*httpcli
 	})
 }
 
-// ledgerResponse is the /mypage/selectMyLotteryledger.do payload. Data is a
-// pointer so fetchPage can reject a body without it.
+// ledgerResponse is the /mypage/selectMyLotteryledger.do payload. The site sends
+// data.total and data.list even for a window without rows, so page tells a
+// missing one (nil) from an empty ledger.
 type ledgerResponse struct {
-	Data *ledgerPage `json:"data"`
+	Data struct {
+		Total *int        `json:"total"`
+		List  []ledgerRow `json:"list"`
+	} `json:"data"`
+}
+
+// page returns the page, or false when total or list is missing or null.
+func (r ledgerResponse) page() (ledgerPage, bool) {
+	if r.Data.Total == nil || r.Data.List == nil {
+		return ledgerPage{}, false
+	}
+	return ledgerPage{Total: *r.Data.Total, List: r.Data.List}, true
 }
 
 // ledgerPage is one page of a window. Total counts the rows of the whole window.
 type ledgerPage struct {
-	Total int         `json:"total"`
-	List  []ledgerRow `json:"list"`
+	Total int
+	List  []ledgerRow
 }
 
 // ledgerRow is one purchase/winning record. A null ltWnAmt or wnRnk reads as 0.
@@ -312,8 +324,7 @@ func sumRange(client *httpclient.Client, start, end string) (purchase, winning i
 // are incomplete and the failure is logged: a page fetch failed (after one
 // retry), the ledgerMaxPages backstop ran out before data.total rows were read,
 // or data.total contradicts the rows (a negative total on any page, a
-// missing/zero total once rows were read, or an empty page before total rows
-// arrived). A partial read is never returned as complete.
+// zero total once rows were read, or an empty page before total rows arrived). A partial read is never returned as complete.
 func fetchLedgerRows(client *httpclient.Client, start, end string, perPage int) (all []ledgerRow, ok bool) {
 	w := ledgerWindow{strDt: compactYmd(start), endDt: compactYmd(end), perPage: perPage}
 	var total int
@@ -349,7 +360,7 @@ func fetchLedgerRows(client *httpclient.Client, start, end string, perPage int) 
 }
 
 // unusableTotal reports (and logs) a data.total that cannot bound paging: a
-// negative one, or a zero/missing one although rows were read. Either would
+// negative one, or a zero one although rows were read. Either would
 // satisfy fetched >= total at once and pass a partial read off as complete.
 func (w ledgerWindow) unusableTotal(page int, p ledgerPage, fetched int) bool {
 	var reason string
@@ -389,7 +400,7 @@ func (w ledgerWindow) logTotalAnomaly(fails bool, reason string, page int, p led
 // error or httpclient.TransientStatus) once after ledgerRetryDelay, so a single
 // blip does not fail the weekly check or the all-or-nothing aggregation.
 // Permanent failures (other statuses, redirects, unparseable bodies, bodies
-// without data) fail without a retry.
+// without data.total or data.list) fail without a retry.
 func (w ledgerWindow) fetchPageWithRetry(client *httpclient.Client, page int) (p ledgerPage, ok bool) {
 	httpclient.Retry([]time.Duration{ledgerRetryDelay}, ledgerSleep, func(_ int, final bool) (bool, time.Duration) {
 		var transient bool
@@ -400,8 +411,8 @@ func (w ledgerWindow) fetchPageWithRetry(client *httpclient.Client, page int) (p
 }
 
 // fetchPage fetches one page of the window. Returns ok=false on any
-// network/parse error, redirect, non-200 status, or body without data;
-// transient reports whether the failure is worth retrying. A transient failure
+// network/parse error, redirect, non-200 status, or body without data.total or
+// data.list; transient reports whether the failure is worth retrying. A transient failure
 // with willRetry set is logged as a warning (ledger_retry_attempt); every other
 // failure as an error.
 func (w ledgerWindow) fetchPage(client *httpclient.Client, page int, willRetry bool) (p ledgerPage, ok, transient bool) {
@@ -425,7 +436,12 @@ func (w ledgerWindow) fetchPage(client *httpclient.Client, page int, willRetry b
 	if resp.Status != 200 {
 		fields := logger.Fields{logger.FieldStatus: resp.Status}
 		if location := resp.Header.Get("Location"); location != "" {
-			fields["location"] = location // a redirect usually means an expired session
+			// A redirect usually means an expired session. Run logs are public, so
+			// drop the parts that can hold a session or account value.
+			if i := strings.IndexAny(location, ";?#"); i >= 0 {
+				location = location[:i]
+			}
+			fields["location"] = location
 		}
 		return fail(httpclient.TransientStatus(resp.Status), fields)
 	}
@@ -433,8 +449,9 @@ func (w ledgerWindow) fetchPage(client *httpclient.Client, page int, willRetry b
 	if err := resp.JSON(&data); err != nil {
 		return fail(false, logger.Fields{logger.FieldError: err.Error()})
 	}
-	if data.Data == nil {
-		return fail(false, logger.Fields{logger.FieldError: "response has no data object"})
+	p, ok = data.page()
+	if !ok {
+		return fail(false, logger.Fields{logger.FieldError: "response has no data.total or data.list"})
 	}
-	return *data.Data, true, false
+	return p, true, false
 }

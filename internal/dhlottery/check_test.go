@@ -188,8 +188,9 @@ func TestCheckWinningNoWin(t *testing.T) {
 	}
 }
 
+// The body is the live shape of an empty ledger (docs/endpoints.md).
 func TestCheckWinningEmptyList(t *testing.T) {
-	client, _ := checkClient(testutil.StubResponse{Status: 200, Body: `{"data":{"total":0,"list":[]}}`})
+	client, _ := checkClient(testutil.JSON(`{"resultCode":null,"resultMessage":null,"data":{"total":0,"list":[]}}`))
 	if results, ok := checkWinning(client, parseTime(t, "2025-12-15T10:00:00+09:00")); !ok || len(results) != 0 {
 		t.Errorf("expected a successful empty check, got %+v, ok=%v", results, ok)
 	}
@@ -205,6 +206,15 @@ func TestCheckWinningFailures(t *testing.T) {
 		"unparseable body":       {[]testutil.StubResponse{{Status: 200, Body: "<html>not json</html>"}}, 1},
 		"no data":                {[]testutil.StubResponse{testutil.JSON(`{}`)}, 1},
 		"null data":              {[]testutil.StubResponse{testutil.JSON(`{"data":null}`)}, 1},
+		"empty data":             {[]testutil.StubResponse{testutil.JSON(`{"data":{}}`)}, 1},
+		"no list":                {[]testutil.StubResponse{testutil.JSON(`{"data":{"total":0}}`)}, 1},
+		"null list":              {[]testutil.StubResponse{testutil.JSON(`{"data":{"total":0,"list":null}}`)}, 1},
+		"no total":               {[]testutil.StubResponse{testutil.JSON(`{"data":{"list":[]}}`)}, 1},
+		"no total with rows":     {[]testutil.StubResponse{testutil.JSON(`{"data":{"list":[{"epsdRflDt":"2025-12-10","ltWnAmt":5000}]}}`)}, 1},
+		"no total on later page": {[]testutil.StubResponse{
+			testutil.JSON(`{"data":{"total":2,"list":[{"epsdRflDt":"2025-12-10","ltWnAmt":5000}]}}`),
+			testutil.JSON(`{"data":{"list":[]}}`),
+		}, 2},
 		"redirect": {[]testutil.StubResponse{{
 			Status: 302,
 			Header: http.Header{"Location": {"https://www.dhlottery.co.kr/errorPage"}},
@@ -232,14 +242,13 @@ func TestCheckWinningFailures(t *testing.T) {
 	}
 }
 
-// A negative data.total, or a zero or missing one once rows were read, is
+// A negative data.total, or a zero one once rows were read, is
 // unusable for paging, so the check fails instead of reporting a partial amount.
 func TestCheckWinningBadTotalFails(t *testing.T) {
 	const row = `{"epsdRflDt":"2025-12-10","ltWnAmt":5000}`
 	page1 := testutil.JSON(`{"data":{"total":2,"list":[` + row + `]}}`)
 	for name, responses := range map[string][]testutil.StubResponse{
 		"total zero":                {testutil.JSON(`{"data":{"total":0,"list":[` + row + `]}}`)},
-		"total missing":             {testutil.JSON(`{"data":{"list":[` + row + `]}}`)},
 		"total zero on later page":  {page1, testutil.JSON(`{"data":{"total":0,"list":[` + row + `]}}`)},
 		"total zero, no later rows": {page1, testutil.JSON(`{"data":{"total":0,"list":[]}}`)},
 		"negative total":            {testutil.JSON(`{"data":{"total":-1,"list":[` + row + `]}}`)},
@@ -413,7 +422,7 @@ func TestAggregateLedgerChunksContiguous(t *testing.T) {
 }
 
 func TestAggregateLedgerEmpty(t *testing.T) {
-	client, stub := checkClient(testutil.StubResponse{Status: 200, Body: `{"data":{"total":0,"list":[]}}`})
+	client, stub := checkClient(testutil.JSON(`{"resultCode":null,"resultMessage":null,"data":{"total":0,"list":[]}}`))
 	s, _, ok := aggregateLedgerIncremental(client, aggRecentStart, aggNow(t), nil)
 	if !ok {
 		t.Fatal("expected ok=true on an empty-but-successful fetch")
@@ -659,11 +668,16 @@ func TestAggregateLedgerTransportErrorRetried(t *testing.T) {
 // data object) fail immediately without a wasted retry.
 func TestAggregateLedgerPermanentFailureNotRetried(t *testing.T) {
 	cases := map[string]testutil.StubResponse{
-		"404":       {Status: 404, Body: "not found"},
-		"redirect":  {Status: 302, Header: http.Header{"Location": {"/login"}}},
-		"bad json":  {Status: 200, Body: "<html>maintenance</html>"},
-		"no data":   {Status: 200, Body: `{}`},
-		"null data": {Status: 200, Body: `{"data":null}`},
+		"404":                {Status: 404, Body: "not found"},
+		"redirect":           {Status: 302, Header: http.Header{"Location": {"/login"}}},
+		"bad json":           {Status: 200, Body: "<html>maintenance</html>"},
+		"no data":            {Status: 200, Body: `{}`},
+		"null data":          {Status: 200, Body: `{"data":null}`},
+		"empty data":         {Status: 200, Body: `{"data":{}}`},
+		"no list":            {Status: 200, Body: `{"data":{"total":0}}`},
+		"null list":          {Status: 200, Body: `{"data":{"total":0,"list":null}}`},
+		"no total":           {Status: 200, Body: `{"data":{"list":[]}}`},
+		"no total with rows": {Status: 200, Body: `{"data":{"list":[{"ltGdsCd":"LO40","prchsQty":5}]}}`},
 	}
 	for name, resp := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -691,9 +705,6 @@ func TestAggregateLedgerTotalAnomalyFails(t *testing.T) {
 		"total zero with rows": testutil.Sequence(
 			testutil.StubResponse{Status: 200, Body: `{"data":{"total":0,"list":[{"ltGdsCd":"LO40","prchsQty":5}]}}`},
 		),
-		"total missing with rows": testutil.Sequence(
-			testutil.StubResponse{Status: 200, Body: `{"data":{"list":[{"ltGdsCd":"LO40","prchsQty":5}]}}`},
-		),
 		"empty page before total": func(n int, _ testutil.RecordedRequest) (testutil.StubResponse, error) {
 			if n == 0 {
 				return testutil.StubResponse{Status: 200, Body: `{"data":{"total":150,"list":[{"ltGdsCd":"LO40","prchsQty":5}]}}`}, nil
@@ -706,10 +717,6 @@ func TestAggregateLedgerTotalAnomalyFails(t *testing.T) {
 		"later page total zero without rows": testutil.Sequence(
 			testutil.StubResponse{Status: 200, Body: `{"data":{"total":2,"list":[{"ltGdsCd":"LO40","prchsQty":5}]}}`},
 			testutil.StubResponse{Status: 200, Body: `{"data":{"total":0,"list":[]}}`},
-		),
-		"later page total missing without rows": testutil.Sequence(
-			testutil.StubResponse{Status: 200, Body: `{"data":{"total":2,"list":[{"ltGdsCd":"LO40","prchsQty":5}]}}`},
-			testutil.StubResponse{Status: 200, Body: `{"data":{"list":[]}}`},
 		),
 		"later page total zero with rows": testutil.Sequence(
 			testutil.StubResponse{Status: 200, Body: `{"data":{"total":2,"list":[{"ltGdsCd":"LO40","prchsQty":5}]}}`},
@@ -891,5 +898,32 @@ func TestAggregateLedgerPageBackstopTruncated(t *testing.T) {
 	assertLoggedWindow(t, logs)
 	if len(stub.Requests) != ledgerMaxPages {
 		t.Errorf("expected %d requests (page backstop), got %d", ledgerMaxPages, len(stub.Requests))
+	}
+}
+
+// Run logs are public: an amount the ledger parser rejects must not be quoted.
+func TestLedgerParseErrorHidesAmount(t *testing.T) {
+	logs := testutil.CaptureLogs(t)
+	client, _ := checkClient(testutil.JSON(`{"data":{"total":1,"list":[{"ltWnAmt":7654321.5}]}}`))
+	if _, ok := checkWinning(client, aggNow(t)); ok {
+		t.Error("ok = true, want false for an unparseable amount")
+	}
+	if out := logs.String(); !strings.Contains(out, "ltWnAmt") || strings.Contains(out, "7654321") {
+		t.Errorf("logs = %s, want the field name without its value", out)
+	}
+}
+
+// A redirect target is logged without the parts that can identify the account or
+// the session.
+func TestLedgerRedirectLogHidesParameters(t *testing.T) {
+	for _, suffix := range []string{"?userId=SECRET", ";jsessionid=SECRET", "#SECRET"} {
+		logs := testutil.CaptureLogs(t)
+		client, _ := checkClient(testutil.StubResponse{Status: 302, Header: http.Header{"Location": {"/errorPage" + suffix}}})
+		if _, ok := checkWinning(client, aggNow(t)); ok {
+			t.Error("ok = true, want false for a redirect")
+		}
+		if out := logs.String(); !strings.Contains(out, `"location":"/errorPage"`) || strings.Contains(out, "SECRET") {
+			t.Errorf("logs = %s, want the redirect path only", out)
+		}
 	}
 }

@@ -77,6 +77,7 @@ type fakeSmokeClient struct {
 	aggPrevs           []*checkpoint.Checkpoint
 	incSummary         dhlottery.LedgerSummary // returned when prev != nil
 	incFailed          bool
+	shapeCalls         int
 	collector          notify.Collector
 }
 
@@ -104,6 +105,11 @@ func (f *fakeSmokeClient) AggregateLedgerIncremental(_ time.Time, prev *checkpoi
 	return dhlottery.LedgerSummary{}, &checkpoint.Checkpoint{Through: "2026-08-23"}, true
 }
 
+func (f *fakeSmokeClient) EmptyLedgerShapes(time.Time) dhlottery.LedgerShapes {
+	f.shapeCalls++
+	return dhlottery.LedgerShapes{Empty: map[string]int{`{"data": {}}`: 1}, Days: 1}
+}
+
 func (f *fakeSmokeClient) Collector() *notify.Collector { return &f.collector }
 
 // realtest must drive the production ledger path (settled/tail split) with no
@@ -121,6 +127,9 @@ func TestDefaultRunChecksUsesIncrementalLedgerWithoutCheckpoint(t *testing.T) {
 	}
 	if client.aggPrev != nil {
 		t.Errorf("prev = %+v, want nil (full scan)", client.aggPrev)
+	}
+	if client.shapeCalls != 1 {
+		t.Errorf("EmptyLedgerShapes calls = %d, want 1", client.shapeCalls)
 	}
 }
 

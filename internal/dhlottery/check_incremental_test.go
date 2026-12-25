@@ -227,7 +227,7 @@ func TestAggregateLedgerIncrementalFailure(t *testing.T) {
 // A window whose response has no data object is a failed read, not a window
 // without purchases: no checkpoint may be built from the other windows.
 func TestAggregateLedgerIncrementalMissingDataNoCheckpoint(t *testing.T) {
-	for _, body := range []string{`{}`, `{"data":null}`} {
+	for _, body := range []string{`{}`, `{"data":null}`, `{"data":{}}`} {
 		t.Run(body, func(t *testing.T) {
 			// Full scan from 20251201: the settled range spans two windows.
 			stub := &testutil.StubDoer{Handler: testutil.Sequence(incRow("0"), testutil.JSON(body), incRow("0"))}
