@@ -21,29 +21,44 @@ import (
 // (LP72) in one feed.
 const winningLedgerURL = "https://www.dhlottery.co.kr/mypage/selectMyLotteryledger.do"
 
-func requestLedgerPage(client *httpclient.Client, strDt, endDt string, page, perPage int) (*httpclient.Response, error) {
+// ledgerWindow is the order-date span of one ledger query, as requested and
+// logged (YYYYMMDD), with its page size.
+type ledgerWindow struct {
+	strDt, endDt string
+	perPage      int
+}
+
+// fields adds the window to the fields of a log entry about it.
+func (w ledgerWindow) fields(fields logger.Fields) logger.Fields {
+	fields["srchStrDt"], fields["srchEndDt"] = w.strDt, w.endDt
+	return fields
+}
+
+func (w ledgerWindow) requestPage(client *httpclient.Client, page int) (*httpclient.Response, error) {
 	q := url.Values{}
-	q.Set("srchStrDt", strDt)
-	q.Set("srchEndDt", endDt)
+	q.Set("srchStrDt", w.strDt)
+	q.Set("srchEndDt", w.endDt)
 	q.Set("sort", "")
 	q.Set("ltGdsCd", "")
 	q.Set("winResult", "")
 	q.Set("lramSmam", "")
 	q.Set("pageNum", strconv.Itoa(page))
-	q.Set("recordCountPerPage", strconv.Itoa(perPage))
+	q.Set("recordCountPerPage", strconv.Itoa(w.perPage))
 	return client.Fetch(winningLedgerURL+"?"+q.Encode(), httpclient.RequestOptions{
 		Headers: siteJSONHeaders("https://www.dhlottery.co.kr/mypage/mylotteryledger"),
 	})
 }
 
 // ledgerResponse is the /mypage/selectMyLotteryledger.do payload. Data is a
-// pointer so fetchLedgerPage can reject a body without it; it is non-nil on
-// every page fetched successfully.
+// pointer so fetchPage can reject a body without it.
 type ledgerResponse struct {
-	Data *struct {
-		Total int         `json:"total"`
-		List  []ledgerRow `json:"list"`
-	} `json:"data"`
+	Data *ledgerPage `json:"data"`
+}
+
+// ledgerPage is one page of a window. Total counts the rows of the whole window.
+type ledgerPage struct {
+	Total int         `json:"total"`
+	List  []ledgerRow `json:"list"`
 }
 
 // ledgerRow is one purchase/winning record. LtWnAmt distinguishes the three
@@ -319,108 +334,99 @@ func sumRange(client *httpclient.Client, start, end string) (purchase, winning i
 // missing/zero total once rows were read, or an empty page before total rows
 // arrived). A partial read is never returned as complete.
 func fetchLedgerRows(client *httpclient.Client, start, end string, perPage int) (all []ledgerRow, ok bool) {
-	strDt, endDt := compactYmd(start), compactYmd(end) // as requested and logged from here on
+	w := ledgerWindow{strDt: compactYmd(start), endDt: compactYmd(end), perPage: perPage}
 	var total int
 	for page := 1; page <= ledgerMaxPages; page++ {
-		data, fetchOK := fetchLedgerPageWithRetry(client, strDt, endDt, page, perPage)
-		if !fetchOK {
+		p, fetchOK := w.fetchPageWithRetry(client, page)
+		if !fetchOK || w.unusableTotal(page, p, len(all)) {
 			return nil, false
 		}
-		rows, fetched := len(data.Data.List), len(all)
-		if unusableTotal(strDt, endDt, page, rows, fetched, data.Data.Total) {
+		if page > 1 && p.Total != total {
+			w.logTotalAnomaly(false, "total_changed", page, p, len(all))
+		}
+		total = p.Total // later checks follow the server's latest count
+		if len(p.List) == 0 && len(all) < total {
+			w.logTotalAnomaly(true, "empty_page_before_total", page, p, len(all))
 			return nil, false
 		}
-		if page > 1 && data.Data.Total != total {
-			logTotalAnomaly(false, "total_changed", strDt, endDt, page, rows, fetched, data.Data.Total)
-		}
-		total = data.Data.Total // later checks follow the server's latest count
-		if rows == 0 && fetched < total {
-			logTotalAnomaly(true, "empty_page_before_total", strDt, endDt, page, rows, fetched, total)
-			return nil, false
-		}
-		all = append(all, data.Data.List...)
+		all = append(all, p.List...)
 		if total > 0 && len(all) > total {
-			logTotalAnomaly(false, "rows_exceed_total", strDt, endDt, page, rows, len(all), total)
+			w.logTotalAnomaly(false, "rows_exceed_total", page, p, len(all))
 		}
 		if len(all) >= total {
 			return all, true
 		}
 	}
 
-	logger.Error("Ledger aggregate incomplete (non-fatal)", logger.Fields{
+	logger.Error("Ledger aggregate incomplete (non-fatal)", w.fields(logger.Fields{
 		logger.FieldEvent: "ledger_window_truncated",
-		"srchStrDt":       strDt,
-		"srchEndDt":       endDt,
 		"fetched":         len(all),
 		"total":           total,
 		"maxPages":        ledgerMaxPages,
-	})
+	}))
 	return nil, false
 }
 
 // unusableTotal reports (and logs) a data.total that cannot bound paging: a
 // negative one, or a zero/missing one although rows were read. Either would
 // satisfy fetched >= total at once and pass a partial read off as complete.
-func unusableTotal(strDt, endDt string, page, rows, fetched, total int) bool {
+func (w ledgerWindow) unusableTotal(page int, p ledgerPage, fetched int) bool {
 	var reason string
 	switch {
-	case total < 0:
+	case p.Total < 0:
 		reason = "total_negative"
-	case total == 0 && fetched+rows > 0:
+	case p.Total == 0 && fetched+len(p.List) > 0:
 		reason = "total_zero_with_rows"
 	default:
 		return false
 	}
-	logTotalAnomaly(true, reason, strDt, endDt, page, rows, fetched, total)
+	w.logTotalAnomaly(true, reason, page, p, fetched)
 	return true
 }
 
-// logTotalAnomaly records a page whose data.total disagrees with its rows
-// (rows on this page, fetched across the window so far, total as reported).
+// logTotalAnomaly records a page whose data.total disagrees with its rows;
+// fetched counts the rows read across the window so far.
 // Realtest confirmed data.total tracks the row count, so an anomaly that means
 // rows went missing fails the window (logged as error); one that loses no rows
 // (over-delivery, a total drifting to another positive value) is only a warning.
-func logTotalAnomaly(fails bool, reason, strDt, endDt string, page, rows, fetched, total int) {
+func (w ledgerWindow) logTotalAnomaly(fails bool, reason string, page int, p ledgerPage, fetched int) {
 	log := logger.Warn
 	if fails {
 		log = logger.Error
 	}
-	log("Ledger total inconsistent with rows", logger.Fields{
+	log("Ledger total inconsistent with rows", w.fields(logger.Fields{
 		logger.FieldEvent: "ledger_total_anomaly",
 		"reason":          reason,
-		"srchStrDt":       strDt,
-		"srchEndDt":       endDt,
 		"page":            page,
-		"rows":            rows,
+		"rows":            len(p.List),
 		"fetched":         fetched,
-		"total":           total,
-	})
+		"total":           p.Total,
+	}))
 }
 
-// fetchLedgerPageWithRetry retries a transiently failed page fetch (transport
+// fetchPageWithRetry retries a transiently failed page fetch (transport
 // error or httpclient.TransientStatus) once after ledgerRetryDelay, so a single
 // blip does not fail the weekly check or the all-or-nothing aggregation.
 // Permanent failures (other statuses, redirects, unparseable bodies, bodies
 // without data) fail without a retry.
-func fetchLedgerPageWithRetry(client *httpclient.Client, strDt, endDt string, page, perPage int) (ledgerResponse, bool) {
-	var data ledgerResponse
-	var ok bool
+func (w ledgerWindow) fetchPageWithRetry(client *httpclient.Client, page int) (p ledgerPage, ok bool) {
 	httpclient.Retry([]time.Duration{ledgerRetryDelay}, ledgerSleep, func(_ int, final bool) (bool, time.Duration) {
 		var transient bool
-		data, ok, transient = fetchLedgerPage(client, strDt, endDt, page, perPage, !final)
+		p, ok, transient = w.fetchPage(client, page, !final)
 		return !ok && transient, 0
 	})
-	return data, ok
+	return p, ok
 }
 
-// fetchLedgerPage fetches one page of the ledger. Returns ok=false on any
+// fetchPage fetches one page of the window. Returns ok=false on any
 // network/parse error, redirect, non-200 status, or body without data;
 // transient reports whether the failure is worth retrying. A transient failure
 // with willRetry set is logged as a warning (ledger_retry_attempt); every other
 // failure as an error.
-func fetchLedgerPage(client *httpclient.Client, strDt, endDt string, page, perPage int, willRetry bool) (data ledgerResponse, ok, transient bool) {
-	fail := func(transient bool, fields logger.Fields) (ledgerResponse, bool, bool) {
-		fields["srchStrDt"], fields["srchEndDt"], fields["page"] = strDt, endDt, page
+func (w ledgerWindow) fetchPage(client *httpclient.Client, page int, willRetry bool) (p ledgerPage, ok, transient bool) {
+	fail := func(transient bool, fields logger.Fields) (ledgerPage, bool, bool) {
+		fields = w.fields(fields)
+		fields["page"] = page
 		if transient && willRetry {
 			fields[logger.FieldEvent] = "ledger_retry_attempt"
 			logger.Warn("Ledger page fetch failed, retrying", fields)
@@ -428,10 +434,10 @@ func fetchLedgerPage(client *httpclient.Client, strDt, endDt string, page, perPa
 			fields[logger.FieldEvent] = "ledger_page_fetch_failed"
 			logger.Error("Ledger page fetch failed (non-fatal)", fields)
 		}
-		return data, false, transient
+		return ledgerPage{}, false, transient
 	}
 
-	resp, err := requestLedgerPage(client, strDt, endDt, page, perPage)
+	resp, err := w.requestPage(client, page)
 	if err != nil {
 		return fail(true, logger.Fields{logger.FieldError: err.Error()})
 	}
@@ -442,11 +448,12 @@ func fetchLedgerPage(client *httpclient.Client, strDt, endDt string, page, perPa
 		}
 		return fail(httpclient.TransientStatus(resp.Status), fields)
 	}
+	var data ledgerResponse
 	if err := resp.JSON(&data); err != nil {
 		return fail(false, logger.Fields{logger.FieldError: err.Error()})
 	}
 	if data.Data == nil {
 		return fail(false, logger.Fields{logger.FieldError: "response has no data object"})
 	}
-	return data, true, false
+	return *data.Data, true, false
 }
