@@ -436,7 +436,12 @@ func (w ledgerWindow) fetchPage(client *httpclient.Client, page int, willRetry b
 	if resp.Status != 200 {
 		fields := logger.Fields{logger.FieldStatus: resp.Status}
 		if location := resp.Header.Get("Location"); location != "" {
-			fields["location"] = location // a redirect usually means an expired session
+			// A redirect usually means an expired session. Run logs are public, so
+			// drop the parts that can hold a session or account value.
+			if i := strings.IndexAny(location, ";?#"); i >= 0 {
+				location = location[:i]
+			}
+			fields["location"] = location
 		}
 		return fail(httpclient.TransientStatus(resp.Status), fields)
 	}

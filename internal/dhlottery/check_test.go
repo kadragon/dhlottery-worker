@@ -912,3 +912,18 @@ func TestLedgerParseErrorHidesAmount(t *testing.T) {
 		t.Errorf("logs = %s, want the field name without its value", out)
 	}
 }
+
+// A redirect target is logged without the parts that can identify the account or
+// the session.
+func TestLedgerRedirectLogHidesParameters(t *testing.T) {
+	for _, suffix := range []string{"?userId=SECRET", ";jsessionid=SECRET", "#SECRET"} {
+		logs := testutil.CaptureLogs(t)
+		client, _ := checkClient(testutil.StubResponse{Status: 302, Header: http.Header{"Location": {"/errorPage" + suffix}}})
+		if _, ok := checkWinning(client, aggNow(t)); ok {
+			t.Error("ok = true, want false for a redirect")
+		}
+		if out := logs.String(); !strings.Contains(out, `"location":"/errorPage"`) || strings.Contains(out, "SECRET") {
+			t.Errorf("logs = %s, want the redirect path only", out)
+		}
+	}
+}
