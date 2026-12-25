@@ -73,16 +73,25 @@ func TestExtractWinsEmpty(t *testing.T) {
 		t.Errorf("extractWins(nil) = %+v", got)
 	}
 	// Only lost / undrawn rows -> no wins.
-	rows := []ledgerRow{
-		{LtEpsd: 100, LtWnResult: "낙첨", LtWnAmt: intPtr(0)},
-		{LtEpsd: 101, LtWnResult: "미추첨", LtWnAmt: nil},
+	var rows []ledgerRow
+	if err := json.Unmarshal([]byte(`[{"ltEpsd":100,"ltWnAmt":0},{"ltEpsd":101,"ltWnAmt":null}]`), &rows); err != nil {
+		t.Fatal(err)
 	}
 	if got := extractWins(rows); len(got) != 0 {
 		t.Errorf("expected no wins, got %+v", got)
 	}
 }
 
-func intPtr(n int) *int { return &n }
+// A winning row without a rank is still a win, with rank 0.
+func TestExtractWinsWithoutRank(t *testing.T) {
+	var rows []ledgerRow
+	if err := json.Unmarshal([]byte(`[{"ltEpsd":100,"ltWnAmt":5000,"wnRnk":null}]`), &rows); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := extractWins(rows), []WinningResult{{RoundNumber: 100, PrizeAmount: 5000}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("extractWins = %+v, want %+v", got, want)
+	}
+}
 
 func assertLedgerRequest(t *testing.T, req testutil.RecordedRequest) {
 	t.Helper()
