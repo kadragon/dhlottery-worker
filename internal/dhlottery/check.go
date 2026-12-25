@@ -63,14 +63,12 @@ type ledgerPage struct {
 
 // ledgerRow is one purchase/winning record. A null ltWnAmt or wnRnk reads as 0.
 type ledgerRow struct {
-	LtGdsCd    string `json:"ltGdsCd"`
-	LtGdsNm    string `json:"ltGdsNm"`
-	LtEpsd     int    `json:"ltEpsd"`
-	LtWnResult string `json:"ltWnResult"`
-	LtWnAmt    int    `json:"ltWnAmt"`
-	WnRnk      int    `json:"wnRnk"`
-	EpsdRflDt  string `json:"epsdRflDt"`
-	PrchsQty   int    `json:"prchsQty"`
+	LtGdsNm   string `json:"ltGdsNm"`
+	LtEpsd    int    `json:"ltEpsd"`
+	LtWnAmt   int    `json:"ltWnAmt"`
+	WnRnk     int    `json:"wnRnk"`
+	EpsdRflDt string `json:"epsdRflDt"`
+	PrchsQty  int    `json:"prchsQty"`
 }
 
 // prize returns the amount won in KRW, or 0 for a row that lost (ltWnAmt 0) or
@@ -93,7 +91,6 @@ func extractWins(rows []ledgerRow) []WinningResult {
 			Rank:        row.WnRnk,
 			PrizeAmount: prize,
 			Product:     row.LtGdsNm,
-			WinResult:   row.LtWnResult,
 		})
 	}
 	return wins
