@@ -3,6 +3,7 @@ package workflow
 import (
 	"errors"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/kadragon/dhlottery-worker/internal/constants"
 	"github.com/kadragon/dhlottery-worker/internal/dhlottery"
 	"github.com/kadragon/dhlottery-worker/internal/notify"
+	"github.com/kadragon/dhlottery-worker/internal/testutil"
 )
 
 type fakeClient struct {
@@ -515,25 +517,42 @@ func TestRunWorkflowForcedRescanFallsBackToResume(t *testing.T) {
 func TestRunWorkflowCheckpointNotSavedWhenTotalsShrink(t *testing.T) {
 	prev := &checkpoint.Checkpoint{Start: "2020-01-01", Through: "2026-08-31", Purchase: 2000, Winning: 500}
 	cases := map[string]struct {
-		next *checkpoint.Checkpoint
-		save bool
+		next   *checkpoint.Checkpoint
+		shrank []any // totals the warning names; nil means the checkpoint is saved
 	}{
-		"purchase shrank":    {&checkpoint.Checkpoint{Start: "2020-01-01", Through: "2026-09-07", Purchase: 1000, Winning: 500}, false},
-		"winning shrank":     {&checkpoint.Checkpoint{Start: "2020-01-01", Through: "2026-09-07", Purchase: 3000, Winning: 0}, false},
-		"grew":               {&checkpoint.Checkpoint{Start: "2020-01-01", Through: "2026-09-07", Purchase: 3000, Winning: 500}, true},
-		"start date changed": {&checkpoint.Checkpoint{Start: "2026-01-01", Through: "2026-09-07", Purchase: 100}, true},
+		"purchase shrank":    {&checkpoint.Checkpoint{Start: "2020-01-01", Through: "2026-09-07", Purchase: 1000, Winning: 500}, []any{"purchase"}},
+		"winning shrank":     {&checkpoint.Checkpoint{Start: "2020-01-01", Through: "2026-09-07", Purchase: 3000, Winning: 0}, []any{"winning"}},
+		"both shrank":        {&checkpoint.Checkpoint{Start: "2020-01-01", Through: "2026-09-07", Purchase: 1000, Winning: 0}, []any{"purchase", "winning"}},
+		"grew":               {&checkpoint.Checkpoint{Start: "2020-01-01", Through: "2026-09-07", Purchase: 3000, Winning: 500}, nil},
+		"start date changed": {&checkpoint.Checkpoint{Start: "2026-01-01", Through: "2026-09-07", Purchase: 100}, nil},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			installSend(t, true)
 			cap := installCheckpoint(t, prev)
+			logs := testutil.CaptureLogs(t)
 			f := newFake()
 			f.aggNext = tc.next
 
 			RunWorkflow(firstMonday, f)
 
-			if got := len(cap.saved) == 1; got != tc.save {
-				t.Errorf("saved = %+v, want save=%v", cap.saved, tc.save)
+			if got, want := len(cap.saved) == 1, tc.shrank == nil; got != want {
+				t.Errorf("saved = %+v, want save=%v", cap.saved, want)
+			}
+			// Run logs are public: whole entries are compared so no amount can slip in.
+			want := []map[string]any{{
+				"level": "info", "message": "Monthly forced full ledger rescan; checkpoint not resumed",
+				"event": "checkpoint_forced_rescan",
+			}}
+			if tc.shrank != nil {
+				want = append(want, map[string]any{
+					"level": "warn", "message": "Ledger checkpoint totals shrank; keeping the stored checkpoint",
+					"event": "checkpoint_drift", "prevThrough": "2026-08-31", "nextThrough": "2026-09-07",
+					"shrank": tc.shrank,
+				})
+			}
+			if got := logs.Entries(t); !reflect.DeepEqual(got, want) {
+				t.Errorf("entries = %v, want %v", got, want)
 			}
 		})
 	}

@@ -144,15 +144,24 @@ func aggregateLedger(client Client, now time.Time) (dhlottery.LedgerSummary, boo
 // for the same start date. Settled totals over a growing range never go down,
 // so a drop means a window silently came back short (e.g. total=0); saving it
 // would freeze the undercount in, so the stored checkpoint is kept instead.
+// Run logs are public, so the entry names the totals that fell, never an amount.
 func shrinks(prev, next *checkpoint.Checkpoint) bool {
-	if prev == nil || prev.Start != next.Start ||
-		(next.Purchase >= prev.Purchase && next.Winning >= prev.Winning) {
+	if prev == nil || prev.Start != next.Start {
+		return false
+	}
+	var shrank []string
+	if next.Purchase < prev.Purchase {
+		shrank = append(shrank, "purchase")
+	}
+	if next.Winning < prev.Winning {
+		shrank = append(shrank, "winning")
+	}
+	if len(shrank) == 0 {
 		return false
 	}
 	logger.Warn("Ledger checkpoint totals shrank; keeping the stored checkpoint", logger.Fields{
 		logger.FieldEvent: "checkpoint_drift",
-		"prevThrough":     prev.Through, "prevPurchase": prev.Purchase, "prevWinning": prev.Winning,
-		"nextThrough": next.Through, "nextPurchase": next.Purchase, "nextWinning": next.Winning,
+		"prevThrough":     prev.Through, "nextThrough": next.Through, "shrank": shrank,
 	})
 	return true
 }
