@@ -1,13 +1,17 @@
-// Package format provides number and currency formatting helpers that match
-// the ko-KR locale output used by the original implementation
-// (e.g. 20000 -> "20,000", 5000 -> "5,000원").
+// Package format renders KRW amounts as the ko-KR locale does
+// (e.g. 20000 -> "20,000원").
 package format
 
 import "strconv"
 
-// KoreanNumber formats an integer with comma thousands separators, matching
+// Currency formats an amount with thousands separators and the 원 unit.
+func Currency(n int) string {
+	return koreanNumber(n) + "원"
+}
+
+// koreanNumber formats an integer with comma thousands separators, matching
 // JavaScript's Number.prototype.toLocaleString("ko-KR") for integer values.
-func KoreanNumber(n int) string {
+func koreanNumber(n int) string {
 	neg := n < 0
 	s := strconv.Itoa(n)
 	if neg {
@@ -37,9 +41,4 @@ func KoreanNumber(n int) string {
 		return "-" + string(out)
 	}
 	return string(out)
-}
-
-// Currency formats an amount as "{KoreanNumber}원".
-func Currency(n int) string {
-	return KoreanNumber(n) + "원"
 }

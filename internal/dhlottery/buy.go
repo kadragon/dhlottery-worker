@@ -139,7 +139,7 @@ func purchaseLottery(client *httpclient.Client, now time.Time, collector *notify
 		Message: fmt.Sprintf("%d회 로또 구매를 완료했습니다.", roundNumber),
 		Details: []notify.KV{
 			{Key: "회차", Value: fmt.Sprintf("%d회", roundNumber)},
-			{Key: "결제금액", Value: format.KoreanNumber(constants.TotalPurchaseCost) + "원"},
+			{Key: "결제금액", Value: format.Currency(constants.TotalPurchaseCost)},
 			{Key: "잔액", Value: format.Currency(info.Balance - constants.TotalPurchaseCost)},
 		},
 	})

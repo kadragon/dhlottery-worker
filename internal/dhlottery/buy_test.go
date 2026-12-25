@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -151,19 +152,18 @@ func TestPurchaseSuccess(t *testing.T) {
 		}
 	}
 
-	// Success notification.
-	p := col.Payloads()[0]
-	if p.Type != notify.Success || p.Title != "로또 구매 완료" {
-		t.Errorf("payload = %+v", p)
-	}
-	if !strings.Contains(p.Message, "1203회") {
-		t.Errorf("message = %q", p.Message)
-	}
-	if !strings.Contains(detailValue(p, "결제금액"), "5,000") {
-		t.Errorf("결제금액 = %q", detailValue(p, "결제금액"))
-	}
-	if detailValue(p, "잔액") == "" {
-		t.Error("잔액 detail missing")
+	want := []notify.Payload{{
+		Type:    notify.Success,
+		Title:   "로또 구매 완료",
+		Message: "1203회 로또 구매를 완료했습니다.",
+		Details: []notify.KV{
+			{Key: "회차", Value: "1203회"},
+			{Key: "결제금액", Value: "5,000원"},
+			{Key: "잔액", Value: "45,000원"},
+		},
+	}}
+	if got := col.Payloads(); !reflect.DeepEqual(got, want) {
+		t.Errorf("payloads = %+v, want %+v", got, want)
 	}
 }
 
