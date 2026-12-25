@@ -102,18 +102,6 @@ func extractWins(rows []ledgerRow) []WinningResult {
 // compactYmd converts YYYY-MM-DD to YYYYMMDD, the ledger API's date format.
 func compactYmd(date string) string { return strings.ReplaceAll(date, "-", "") }
 
-// parseOutsideDate reads a date from outside the run (LEDGER_START_DATE, the
-// stored checkpoint, the pension DRAW_DATE) as YYYY-MM-DD, the format datekst
-// computes with and every ledger date below is held and compared in. Dashes are
-// ignored; anything but a real date is an error.
-func parseOutsideDate(date string) (string, error) {
-	t, err := time.Parse("20060102", compactYmd(date))
-	if err != nil {
-		return "", err
-	}
-	return t.Format(time.DateOnly), nil
-}
-
 // checkWinning returns wins drawn in the previous KST week (lotto and
 // pension). ok=false means the check failed (fetch, parse, paging, or a
 // data.total that contradicts the rows), which is not the same as a week
@@ -254,7 +242,7 @@ func CheckpointResumable(cp *checkpoint.Checkpoint, startDate string, now time.T
 // the lexical date comparisons and yield a zero summary tagged as real, so it
 // is rejected.
 func validLedgerStart(startDate string) (string, bool) {
-	start, err := parseOutsideDate(startDate)
+	start, err := datekst.ParseYmd(startDate)
 	if err != nil {
 		logger.Error("Ledger aggregate failed (non-fatal)", logger.Fields{
 			logger.FieldEvent: "ledger_invalid_start", logger.FieldError: err.Error(),
@@ -272,11 +260,11 @@ func resumableThrough(cp *checkpoint.Checkpoint, start, settled string) (through
 	if cp == nil || cp.Purchase < 0 || cp.Winning < 0 {
 		return "", false
 	}
-	cpStart, err := parseOutsideDate(cp.Start)
+	cpStart, err := datekst.ParseYmd(cp.Start)
 	if err != nil || cpStart != start {
 		return "", false
 	}
-	through, err = parseOutsideDate(cp.Through)
+	through, err = datekst.ParseYmd(cp.Through)
 	if err != nil || through < start || through > settled {
 		return "", false
 	}

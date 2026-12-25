@@ -5,8 +5,6 @@
 package datekst
 
 import (
-	"fmt"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -16,19 +14,15 @@ const (
 	oneDay    = 24 * time.Hour
 )
 
-// PreviousWeekRange is a Monday 00:00 KST .. Sunday 23:59:59.999 KST window.
+// PreviousWeekRange is a Monday..Sunday week, both days inclusive, in KST.
 type PreviousWeekRange struct {
-	Start     time.Time
-	End       time.Time
-	StartDate string // YYYY-MM-DD in KST
-	EndDate   string // YYYY-MM-DD in KST
+	StartDate string // YYYY-MM-DD
+	EndDate   string // YYYY-MM-DD
 }
 
 // FormatKstYmd formats an instant as YYYY-MM-DD in KST.
 func FormatKstYmd(t time.Time) string {
-	kst := t.Add(kstOffset).UTC()
-	y, m, d := kst.Date()
-	return formatYmd(y, int(m), d)
+	return t.Add(kstOffset).UTC().Format(time.DateOnly)
 }
 
 // FormatKstDateTime formats an instant as "YYYY-MM-DD HH:MM" in KST.
@@ -36,27 +30,13 @@ func FormatKstDateTime(t time.Time) string {
 	return t.Add(kstOffset).UTC().Format("2006-01-02 15:04")
 }
 
-// CalculatePreviousWeekRange returns the previous week's Monday 00:00 KST to
-// Sunday 23:59:59.999 KST window for the given instant.
+// CalculatePreviousWeekRange returns the KST week before the one now is in.
 func CalculatePreviousWeekRange(now time.Time) PreviousWeekRange {
-	kstNow := now.Add(kstOffset).UTC()
-	y, m, d := kstNow.Date()
-	dow := int(kstNow.Weekday()) // 0=Sun .. 6=Sat in the KST-shifted frame
-	daysSinceMonday := (dow + 6) % 7
-
-	// Start of the current week (Mon 00:00 KST) as a real instant.
-	startOfCurrentWeek := time.Date(y, m, d, 0, 0, 0, 0, time.UTC).
-		Add(-kstOffset).
-		Add(-time.Duration(daysSinceMonday) * oneDay)
-
-	start := startOfCurrentWeek.Add(-7 * oneDay)
-	end := start.Add(7*oneDay - time.Millisecond)
-
+	dow := int(now.Add(kstOffset).UTC().Weekday()) // 0=Sun .. 6=Sat in the KST-shifted frame
+	thisMonday := AddDaysToYmd(FormatKstYmd(now), -((dow + 6) % 7))
 	return PreviousWeekRange{
-		Start:     start,
-		End:       end,
-		StartDate: FormatKstYmd(start),
-		EndDate:   FormatKstYmd(end),
+		StartDate: AddDaysToYmd(thisMonday, -7),
+		EndDate:   AddDaysToYmd(thisMonday, -1),
 	}
 }
 
@@ -80,42 +60,34 @@ func NextSaturdayKst(now time.Time) string {
 	return FormatKstYmd(nextSaturday)
 }
 
-// AddDaysToYmd adds days to a date string (YYYY-MM-DD or YYYYMMDD) and returns
-// YYYY-MM-DD.
-func AddDaysToYmd(dateStr string, days int) string {
-	y, m, d := parseYmd(dateStr)
-	t := time.Date(y, time.Month(m), d, 0, 0, 0, 0, time.UTC).AddDate(0, 0, days)
-	return formatYmd(t.Year(), int(t.Month()), t.Day())
-}
-
-// AddYearsAndDays adds years (applied first, normalising like JS
-// setUTCFullYear) and then days to a date string, returning YYYY-MM-DD.
-func AddYearsAndDays(dateStr string, years, days int) string {
-	y, m, d := parseYmd(dateStr)
-	yearShifted := time.Date(y+years, time.Month(m), d, 0, 0, 0, 0, time.UTC)
-	t := yearShifted.AddDate(0, 0, days)
-	return formatYmd(t.Year(), int(t.Month()), t.Day())
-}
-
-func normalizeYmd(dateStr string) string {
-	if strings.Contains(dateStr, "-") {
-		return dateStr
+// ParseYmd reads a date from outside the run (YYYY-MM-DD or YYYYMMDD) and
+// returns it as YYYY-MM-DD, the one format the rest of this package takes and
+// returns. Dashes are ignored; anything but a real date is an error.
+func ParseYmd(date string) (string, error) {
+	t, err := time.Parse("20060102", strings.ReplaceAll(date, "-", ""))
+	if err != nil {
+		return "", err
 	}
-	return dateStr[0:4] + "-" + dateStr[4:6] + "-" + dateStr[6:8]
+	return t.Format(time.DateOnly), nil
 }
 
-func parseYmd(dateStr string) (year, month, day int) {
-	parts := strings.Split(normalizeYmd(dateStr), "-")
-	year, _ = strconv.Atoi(parts[0])
-	month, _ = strconv.Atoi(parts[1])
-	day, _ = strconv.Atoi(parts[2])
-	return year, month, day
+// AddDaysToYmd adds days to a YYYY-MM-DD date.
+func AddDaysToYmd(date string, days int) string {
+	return AddYearsAndDays(date, 0, days)
 }
 
-func formatYmd(year, month, day int) string {
-	return pad4(year) + "-" + pad2(month) + "-" + pad2(day)
+// AddYearsAndDays adds years and then days to a YYYY-MM-DD date. A day the
+// target year lacks (Feb 29) rolls over to the next one.
+func AddYearsAndDays(date string, years, days int) string {
+	return mustYmd(date).AddDate(years, 0, days).Format(time.DateOnly)
 }
 
-func pad2(n int) string { return fmt.Sprintf("%02d", n) }
-
-func pad4(n int) string { return fmt.Sprintf("%04d", n) }
+// mustYmd panics on anything but YYYY-MM-DD: a date from outside the run must
+// go through ParseYmd first.
+func mustYmd(date string) time.Time {
+	t, err := time.Parse(time.DateOnly, date)
+	if err != nil {
+		panic(err)
+	}
+	return t
+}

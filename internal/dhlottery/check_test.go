@@ -390,7 +390,11 @@ func TestAggregateLedgerChunksContiguous(t *testing.T) {
 		t.Errorf("first window end = %s, want 20260608 (today)", windows[0][1])
 	}
 	for i := 1; i < n; i++ {
-		wantEnd := strings.ReplaceAll(datekst.AddDaysToYmd(windows[i-1][0], -1), "-", "")
+		prevStart, err := datekst.ParseYmd(windows[i-1][0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantEnd := compactYmd(datekst.AddDaysToYmd(prevStart, -1))
 		if windows[i][1] != wantEnd {
 			t.Errorf("window %d end = %s, want %s (contiguous, no overlap)", i, windows[i][1], wantEnd)
 		}

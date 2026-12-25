@@ -22,6 +22,10 @@ Three shapes are in use. Pick the one that matches the orchestrator's treatment 
 - Don't mix patterns in one function (sometimes error, sometimes outcome).
 - Don't discard a domain error with `_` to make a step "non-critical" without a deliberate decision and a notification/log.
 
+## Dates
+
+- A date from outside the run (env, checkpoint, site response) goes through `datekst.ParseYmd` before any comparison or arithmetic. Inside the run every date is `YYYY-MM-DD`; the other `datekst` functions panic on anything else.
+
 ## HTTP Client
 
 - Domain functions receive `*httpclient.Client` — they never call `net/http` directly.

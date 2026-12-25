@@ -161,7 +161,7 @@ func fetchRoundRemainTime(client *httpclient.Client) (roundInfo, error) {
 		return roundInfo{}, dherr.New("Invalid round value: "+data.Round, "PENSION_INVALID_ROUND")
 	}
 
-	drawDate, err := parseOutsideDate(data.DrawDate)
+	drawDate, err := datekst.ParseYmd(data.DrawDate)
 	if err != nil {
 		return roundInfo{}, dherr.New(fmt.Sprintf("Invalid draw date: %q", data.DrawDate), "PENSION_INVALID_DRAW_DATE")
 	}
