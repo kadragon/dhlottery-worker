@@ -82,19 +82,12 @@ func TestFormatMessageDetailsAndEmoji(t *testing.T) {
 			Type:    c.typ,
 			Title:   "T",
 			Message: "M",
-			Details: []KV{{Key: "gameCount", Value: "5"}, {Key: "roundNumber", Value: "1145"}},
+			Details: []KV{{Key: "회차", Value: "1145회"}, {Key: "Game_Count", Value: "5"}},
 		}})
 		var body telegramMessage
 		json.Unmarshal([]byte(stub.Requests[0].Body), &body)
-		if !strings.Contains(body.Text, c.emoji) {
-			t.Errorf("type %s: text missing emoji %s: %q", c.typ, c.emoji, body.Text)
-		}
-		if !strings.Contains(body.Text, "5") || !strings.Contains(body.Text, "1145") {
-			t.Errorf("text missing detail values: %q", body.Text)
-		}
-		// camelCase keys become title-cased in the rendered output.
-		if !strings.Contains(body.Text, "Game Count") || !strings.Contains(body.Text, "Round Number") {
-			t.Errorf("keys not title-cased: %q", body.Text)
+		if want := c.emoji + " **T**\n\nM\n\n- 회차: 1145회\n- Game\\_Count: 5"; body.Text != want {
+			t.Errorf("type %s: text = %q, want %q", c.typ, body.Text, want)
 		}
 	}
 }

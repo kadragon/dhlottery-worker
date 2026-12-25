@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/kadragon/dhlottery-worker/internal/env"
 	"github.com/kadragon/dhlottery-worker/internal/httpclient"
@@ -27,10 +26,7 @@ var retryDelays = []time.Duration{500 * time.Millisecond, 1500 * time.Millisecon
 // failureEvent is the log event of a send that failed for good.
 const failureEvent = "telegram_combined_send_failed"
 
-var (
-	mdSpecialRe = regexp.MustCompile("[_*`\\[]")
-	upperRe     = regexp.MustCompile(`[A-Z]`)
-)
+var mdSpecialRe = regexp.MustCompile("[_*`\\[]")
 
 type telegramMessage struct {
 	ChatID    string `json:"chat_id"`
@@ -58,18 +54,6 @@ func typeEmoji(t Type) string {
 	}
 }
 
-// titleCaseKey converts camelCase keys to a spaced, leading-capital form,
-// matching the original key formatting. Non-ASCII keys (e.g. Korean) pass
-// through unchanged.
-func titleCaseKey(key string) string {
-	spaced := upperRe.ReplaceAllString(key, " $0")
-	runes := []rune(spaced)
-	if len(runes) > 0 {
-		runes[0] = unicode.ToUpper(runes[0])
-	}
-	return strings.TrimSpace(string(runes))
-}
-
 func formatMessage(p Payload) string {
 	lines := []string{
 		typeEmoji(p.Type) + " **" + escapeMarkdown(p.Title) + "**",
@@ -79,7 +63,7 @@ func formatMessage(p Payload) string {
 	if len(p.Details) > 0 {
 		lines = append(lines, "")
 		for _, kv := range p.Details {
-			lines = append(lines, "- "+escapeMarkdown(titleCaseKey(kv.Key))+": "+escapeMarkdown(kv.Value))
+			lines = append(lines, "- "+escapeMarkdown(kv.Key)+": "+escapeMarkdown(kv.Value))
 		}
 	}
 	return strings.Join(lines, "\n")

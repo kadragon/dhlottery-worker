@@ -82,23 +82,9 @@ func TestCheckDepositInsufficientWarns(t *testing.T) {
 		t.Errorf("charge UA = %q", ua)
 	}
 
-	payloads := col.Payloads()
-	if len(payloads) != 1 {
-		t.Fatalf("expected 1 payload, got %d", len(payloads))
-	}
-	p := payloads[0]
-	if p.Type != notify.Warning || p.Title != "예치금 부족" {
-		t.Errorf("payload = %+v", p)
-	}
-	if !strings.Contains(p.Message, "입금") {
-		t.Errorf("message should request deposit: %q", p.Message)
-	}
-	if detailValue(p, "currentBalance") != "4,000원" {
-		t.Errorf("currentBalance = %q", detailValue(p, "currentBalance"))
-	}
-	if detailValue(p, "minimumRequired") != "5,000원" {
-		t.Errorf("minimumRequired = %q", detailValue(p, "minimumRequired"))
-	}
+	assertMessage(t, col, "⚠️ **예치금 부족**\n\n"+
+		"잔액이 부족하여 로또 구매를 진행할 수 없습니다. 입금 후 다음 스케줄에서 재시도됩니다.\n\n"+
+		"- Current Balance: 4,000원\n- Minimum Required: 5,000원\n- Charge Amount: 50,000원")
 }
 
 func TestCheckDepositZeroBalance(t *testing.T) {
@@ -116,10 +102,9 @@ func TestCheckDepositChargeInitFailure(t *testing.T) {
 	if err != nil || ok {
 		t.Fatalf("ok=%v err=%v", ok, err)
 	}
-	payloads := col.Payloads()
-	if len(payloads) != 1 || payloads[0].Type != notify.Error || payloads[0].Title != "충전 초기화 실패" {
-		t.Errorf("expected error payload, got %+v", payloads)
-	}
+	assertMessage(t, col, "❌ **충전 초기화 실패**\n\n"+
+		"충전 페이지 초기화에 실패했습니다. 수동으로 입금해주세요.\n\n"+
+		"- Current Balance: 3,000원\n- Minimum Required: 5,000원")
 }
 
 func TestCheckDepositCustomThreshold(t *testing.T) {
@@ -138,9 +123,8 @@ func TestCheckDepositCustomThresholdWarn(t *testing.T) {
 	client, _ := chargeClient(9000, 200)
 	col := &notify.Collector{}
 	checkDeposit(client, constants.WeeklyCombinedRequiredBalance, col)
-	p := col.Payloads()[0]
-	if detailValue(p, "minimumRequired") != "10,000원" {
-		t.Errorf("minimumRequired = %q, want 10,000원", detailValue(p, "minimumRequired"))
+	if got := notify.FormatCombined(col.Payloads()); !strings.Contains(got, "- Minimum Required: 10,000원\n") {
+		t.Errorf("message lacks the required 10,000원:\n%s", got)
 	}
 }
 
@@ -153,6 +137,14 @@ func TestCheckDepositAccountFetchError(t *testing.T) {
 	}
 	if !col.IsEmpty() {
 		t.Error("should not notify when account fetch fails")
+	}
+}
+
+// assertMessage compares the collected notifications as the user reads them.
+func assertMessage(t *testing.T, col *notify.Collector, want string) {
+	t.Helper()
+	if got := notify.FormatCombined(col.Payloads()); got != want {
+		t.Errorf("message =\n%s\nwant\n%s", got, want)
 	}
 }
 

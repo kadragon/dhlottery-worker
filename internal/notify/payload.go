@@ -14,8 +14,8 @@ const (
 	Error Type = "error"
 )
 
-// KV is an ordered detail entry. Insertion order is preserved in the rendered
-// message.
+// KV is one detail line. The message shows Key as written, and the lines in
+// insertion order.
 type KV struct {
 	Key   string
 	Value string
