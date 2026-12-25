@@ -819,30 +819,33 @@ func TestLedgerLogFields(t *testing.T) {
 		list := strings.TrimSuffix(strings.Repeat(`{"prchsQty":1},`, rows), ",")
 		return testutil.JSON(fmt.Sprintf(`{"data":{"total":%d,"list":[%s]}}`, total, list))
 	}
-	anomaly := func(level, reason string, page, rows, fetched, total float64) map[string]any {
-		return map[string]any{
-			"level": level, "message": "Ledger total inconsistent with rows", "event": "ledger_total_anomaly",
-			"reason": reason, "page": page, "rows": rows, "fetched": fetched, "total": total,
-		}
-	}
+	const (
+		window  = `"srchStrDt":"20260601","srchEndDt":"20260608"`
+		anomaly = `"message":"Ledger total inconsistent with rows","event":"ledger_total_anomaly",` + window
+	)
 	for name, tc := range map[string]struct {
 		responses []testutil.StubResponse
-		want      []map[string]any
+		want      []string
 	}{
-		"negative": {[]testutil.StubResponse{page(3, 2), page(-1, 1)}, []map[string]any{anomaly("error", "total_negative", 2, 1, 2, -1)}},
-		"zero":     {[]testutil.StubResponse{page(3, 2), page(0, 0)}, []map[string]any{anomaly("error", "total_zero_with_rows", 2, 0, 2, 0)}},
-		"too many": {[]testutil.StubResponse{page(3, 2), page(3, 2)}, []map[string]any{anomaly("warn", "rows_exceed_total", 2, 2, 4, 3)}},
-		"truncated": {[]testutil.StubResponse{page(1000, 1)}, []map[string]any{{
-			"level": "error", "message": "Ledger aggregate incomplete (non-fatal)", "event": "ledger_window_truncated",
-			"fetched": 200.0, "total": 1000.0, "maxPages": 200.0,
-		}}},
-		"changed, then empty": {[]testutil.StubResponse{page(3, 2), page(4, 0)}, []map[string]any{
-			anomaly("warn", "total_changed", 2, 0, 2, 4),
-			anomaly("error", "empty_page_before_total", 2, 0, 2, 4),
+		"negative": {[]testutil.StubResponse{page(3, 2), page(-1, 1)}, []string{
+			`{"level":"error","reason":"total_negative","page":2,"rows":1,"fetched":2,"total":-1,` + anomaly + `}`,
 		}},
-		"fetch": {[]testutil.StubResponse{page(3, 2), {Status: 503}, {Status: 302, Header: http.Header{"Location": {"/errorPage"}}}}, []map[string]any{
-			{"level": "warn", "message": "Ledger page fetch failed, retrying", "event": "ledger_retry_attempt", "page": 2.0, "status": 503.0},
-			{"level": "error", "message": "Ledger page fetch failed (non-fatal)", "event": "ledger_page_fetch_failed", "page": 2.0, "status": 302.0, "location": "/errorPage"},
+		"zero": {[]testutil.StubResponse{page(3, 2), page(0, 0)}, []string{
+			`{"level":"error","reason":"total_zero_with_rows","page":2,"rows":0,"fetched":2,"total":0,` + anomaly + `}`,
+		}},
+		"too many": {[]testutil.StubResponse{page(3, 2), page(3, 2)}, []string{
+			`{"level":"warn","reason":"rows_exceed_total","page":2,"rows":2,"fetched":4,"total":3,` + anomaly + `}`,
+		}},
+		"changed, then empty": {[]testutil.StubResponse{page(3, 2), page(4, 0)}, []string{
+			`{"level":"warn","reason":"total_changed","page":2,"rows":0,"fetched":2,"total":4,` + anomaly + `}`,
+			`{"level":"error","reason":"empty_page_before_total","page":2,"rows":0,"fetched":2,"total":4,` + anomaly + `}`,
+		}},
+		"truncated": {[]testutil.StubResponse{page(1000, 1)}, []string{
+			`{"level":"error","message":"Ledger aggregate incomplete (non-fatal)","event":"ledger_window_truncated","fetched":200,"total":1000,"maxPages":200,` + window + `}`,
+		}},
+		"fetch": {[]testutil.StubResponse{page(3, 2), {Status: 503}, {Status: 302, Header: http.Header{"Location": {"/errorPage"}}}}, []string{
+			`{"level":"warn","message":"Ledger page fetch failed, retrying","event":"ledger_retry_attempt","page":2,"status":503,` + window + `}`,
+			`{"level":"error","message":"Ledger page fetch failed (non-fatal)","event":"ledger_page_fetch_failed","page":2,"status":302,"location":"/errorPage",` + window + `}`,
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -851,20 +854,20 @@ func TestLedgerLogFields(t *testing.T) {
 			client := httpclient.NewWithDoer(&testutil.StubDoer{Handler: testutil.Sequence(tc.responses...)})
 			fetchLedgerRows(client, "2026-06-01", "2026-06-08", 100)
 
-			var got []map[string]any
-			for line := range strings.Lines(logs.String()) {
-				var entry map[string]any
-				if err := json.Unmarshal([]byte(line), &entry); err != nil {
-					t.Fatal(err)
+			decode := func(lines []string) (entries []map[string]any) {
+				for _, line := range lines {
+					var entry map[string]any
+					if err := json.Unmarshal([]byte(line), &entry); err != nil {
+						t.Fatalf("%v: %s", err, line)
+					}
+					delete(entry, "timestamp")
+					entries = append(entries, entry)
 				}
-				delete(entry, "timestamp")
-				got = append(got, entry)
+				return entries
 			}
-			for _, entry := range tc.want {
-				entry["srchStrDt"], entry["srchEndDt"] = "20260601", "20260608"
-			}
-			if !reflect.DeepEqual(got, tc.want) {
-				t.Errorf("logs = %v\nwant   %v", got, tc.want)
+			got, want := decode(strings.Split(strings.TrimSpace(logs.String()), "\n")), decode(tc.want)
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("logs = %v\nwant   %v", got, want)
 			}
 		})
 	}
