@@ -49,6 +49,7 @@ func recordDecrypted(t *testing.T, r testutil.RecordedRequest, key string, into 
 }
 
 type pensionScenario struct {
+	round    string // roundRemainTime.do body; "" means the usual round 303
 	deposit  string
 	dup      string
 	add      string
@@ -67,6 +68,9 @@ func pensionClient(t *testing.T, s pensionScenario) (*httpclient.Client, map[str
 		case strings.Contains(r.URL, "reserveGame.jsp"):
 			return testutil.JSON("{}"), nil
 		case strings.Contains(r.URL, "roundRemainTime.do"):
+			if s.round != "" {
+				return testutil.JSON(s.round), nil
+			}
 			return testutil.JSON(`{"resultCode":"100","resultMsg":"ok","ROUND":"303","DRAW_DATE":"2026-02-19"}`), nil
 		case strings.Contains(r.URL, "checkDeposit.do"):
 			recordDecrypted(t, r, "checkDeposit", decrypted)
@@ -217,6 +221,47 @@ func TestPensionReserveRefused(t *testing.T) {
 	col := &notify.Collector{}
 	spent := reservePensionNextWeek(client, col)
 	assertNotReserved(t, spent, col, reserveFailure("연금복권 예약 요청에 실패했습니다: 예약 불가", notify.KV{Key: "오류코드", Value: "E002"}, notify.KV{Key: "대상회차", Value: "304회"}))
+}
+
+// The draw date comes from the site, so an answer without a usable one stops the
+// reserve with a notification and never reaches the reserve requests.
+func TestPensionReserveUnusableDrawDate(t *testing.T) {
+	for name, tc := range map[string]struct{ field, shown string }{
+		"missing":        {``, `""`},
+		"null":           {`,"DRAW_DATE":null`, `""`},
+		"empty":          {`,"DRAW_DATE":""`, `""`},
+		"not a date":     {`,"DRAW_DATE":"미정"`, `"미정"`},
+		"no such day":    {`,"DRAW_DATE":"2026-02-30"`, `"2026-02-30"`},
+		"dashes only":    {`,"DRAW_DATE":"--"`, `"--"`},
+		"year and month": {`,"DRAW_DATE":"2026-02"`, `"2026-02"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client, _, stub := pensionClient(t, pensionScenario{round: `{"resultCode":"100","ROUND":"303"` + tc.field + `}`})
+			col := &notify.Collector{}
+			spent := reservePensionNextWeek(client, col)
+			assertNotReserved(t, spent, col, reserveFailure("연금복권 예약 중 오류가 발생했습니다: Invalid draw date: "+tc.shown,
+				notify.KV{Key: "오류코드", Value: "PENSION_INVALID_DRAW_DATE"}))
+			if _, called := findRequest(stub, "checkDeposit"); called {
+				t.Error("the reserve flow should stop at the round lookup")
+			}
+		})
+	}
+}
+
+// Both date formats give the same win date.
+func TestPensionReserveUndashedDrawDate(t *testing.T) {
+	client, decrypted, _ := pensionClient(t, pensionScenario{
+		round:   `{"resultCode":"100","ROUND":"303","DRAW_DATE":"20260219"}`,
+		deposit: `{"resultCode":"100","deposit":"10000"}`,
+		dup:     `{"resultCode":"100","doubleRound":[]}`,
+		add:     `{"resultCode":"100","reserveOrderNo":"A-1"}`,
+	})
+	if spent := reservePensionNextWeek(client, &notify.Collector{}); spent != 5000 {
+		t.Fatalf("spent = %d, want 5000", spent)
+	}
+	if got := decrypted["addMyReserve"].Get("winDate"); got != "2026.02.26" {
+		t.Errorf("winDate = %q, want 2026.02.26", got)
+	}
 }
 
 func TestPensionReserveBootstrapError(t *testing.T) {

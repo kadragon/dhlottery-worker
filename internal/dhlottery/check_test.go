@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -388,7 +390,11 @@ func TestAggregateLedgerChunksContiguous(t *testing.T) {
 		t.Errorf("first window end = %s, want 20260608 (today)", windows[0][1])
 	}
 	for i := 1; i < n; i++ {
-		wantEnd := strings.ReplaceAll(datekst.AddDaysToYmd(windows[i-1][0], -1), "-", "")
+		prevStart, err := datekst.ParseYmd(windows[i-1][0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantEnd := compactYmd(datekst.AddDaysToYmd(prevStart, -1))
 		if windows[i][1] != wantEnd {
 			t.Errorf("window %d end = %s, want %s (contiguous, no overlap)", i, windows[i][1], wantEnd)
 		}
@@ -801,6 +807,67 @@ func TestAggregateLedgerTotalAnomalyWarns(t *testing.T) {
 			}
 			if logEvents(t, logs)["ledger_total_anomaly"] != "warn" {
 				t.Errorf("missing ledger_total_anomaly warn; logs: %s", logs.String())
+			}
+		})
+	}
+}
+
+// A failed settlement is diagnosed from these entries, so every field is pinned:
+// the window as requested, the page, and the counts at that point.
+func TestLedgerLogFields(t *testing.T) {
+	page := func(total, rows int) testutil.StubResponse {
+		list := strings.TrimSuffix(strings.Repeat(`{"prchsQty":1},`, rows), ",")
+		return testutil.JSON(fmt.Sprintf(`{"data":{"total":%d,"list":[%s]}}`, total, list))
+	}
+	const (
+		window  = `"srchStrDt":"20260601","srchEndDt":"20260608"`
+		anomaly = `"message":"Ledger total inconsistent with rows","event":"ledger_total_anomaly",` + window
+	)
+	for name, tc := range map[string]struct {
+		responses []testutil.StubResponse
+		want      []string
+	}{
+		"negative": {[]testutil.StubResponse{page(3, 2), page(-1, 1)}, []string{
+			`{"level":"error","reason":"total_negative","page":2,"rows":1,"fetched":2,"total":-1,` + anomaly + `}`,
+		}},
+		"zero": {[]testutil.StubResponse{page(3, 2), page(0, 0)}, []string{
+			`{"level":"error","reason":"total_zero_with_rows","page":2,"rows":0,"fetched":2,"total":0,` + anomaly + `}`,
+		}},
+		"too many": {[]testutil.StubResponse{page(3, 2), page(3, 2)}, []string{
+			`{"level":"warn","reason":"rows_exceed_total","page":2,"rows":2,"fetched":4,"total":3,` + anomaly + `}`,
+		}},
+		"changed, then empty": {[]testutil.StubResponse{page(3, 2), page(4, 0)}, []string{
+			`{"level":"warn","reason":"total_changed","page":2,"rows":0,"fetched":2,"total":4,` + anomaly + `}`,
+			`{"level":"error","reason":"empty_page_before_total","page":2,"rows":0,"fetched":2,"total":4,` + anomaly + `}`,
+		}},
+		"truncated": {[]testutil.StubResponse{page(1000, 1)}, []string{
+			`{"level":"error","message":"Ledger aggregate incomplete (non-fatal)","event":"ledger_window_truncated","fetched":200,"total":1000,"maxPages":200,` + window + `}`,
+		}},
+		"fetch": {[]testutil.StubResponse{page(3, 2), {Status: 503}, {Status: 302, Header: http.Header{"Location": {"/errorPage"}}}}, []string{
+			`{"level":"warn","message":"Ledger page fetch failed, retrying","event":"ledger_retry_attempt","page":2,"status":503,` + window + `}`,
+			`{"level":"error","message":"Ledger page fetch failed (non-fatal)","event":"ledger_page_fetch_failed","page":2,"status":302,"location":"/errorPage",` + window + `}`,
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			noLedgerSleep(t)
+			logs := captureLogs(t)
+			client := httpclient.NewWithDoer(&testutil.StubDoer{Handler: testutil.Sequence(tc.responses...)})
+			fetchLedgerRows(client, "2026-06-01", "2026-06-08", 100)
+
+			decode := func(lines []string) (entries []map[string]any) {
+				for _, line := range lines {
+					var entry map[string]any
+					if err := json.Unmarshal([]byte(line), &entry); err != nil {
+						t.Fatalf("%v: %s", err, line)
+					}
+					delete(entry, "timestamp")
+					entries = append(entries, entry)
+				}
+				return entries
+			}
+			got, want := decode(strings.Split(strings.TrimSpace(logs.String()), "\n")), decode(tc.want)
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("logs = %v\nwant   %v", got, want)
 			}
 		})
 	}

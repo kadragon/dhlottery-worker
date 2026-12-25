@@ -58,13 +58,14 @@ func siteJSONHeaders(referer string) map[string]string {
 }
 
 // fetchWithRedirects follows 3xx redirects manually (the client uses manual
-// redirect mode) up to maxRedirects, returning the 200 response.
+// redirect mode) up to maxRedirects, returning the 200 response. Every error is
+// an auth error that starts with context, so callers return it as is.
 func fetchWithRedirects(client *httpclient.Client, rawURL string, opts httpclient.RequestOptions, context, errorCode string) (*httpclient.Response, error) {
 	currentURL := rawURL
 	for redirectCount := 0; redirectCount < maxRedirects; redirectCount++ {
 		resp, err := client.Fetch(currentURL, opts)
 		if err != nil {
-			return nil, err
+			return nil, dherr.WrapAuth(err, context)
 		}
 		if resp.Status == 200 {
 			return resp, nil
@@ -128,15 +129,13 @@ func initSession(client *httpclient.Client) error {
 		},
 	}, "Session initialization", "AUTH_SESSION_INIT_ERROR")
 	if err != nil {
-		return dherr.WrapAuth(err, "Session initialization")
+		return err
 	}
 
 	logger.Debug("Session initialized", logger.Fields{logger.FieldModule: authModule, logger.FieldStatus: resp.Status})
 
 	if client.Cookie("DHJSESSIONID") == "" {
-		return dherr.WrapAuth(
-			dherr.NewAuth("DHJSESSIONID cookie was not set during initialization", "AUTH_SESSION_INIT_ERROR"),
-			"Session initialization")
+		return dherr.NewAuth("DHJSESSIONID cookie was not set during initialization", "AUTH_SESSION_INIT_ERROR")
 	}
 	return nil
 }
@@ -147,7 +146,7 @@ func fetchRsaKey(client *httpclient.Client) (modulus, exponent string, err error
 		Headers: siteJSONHeaders(loginPageURL),
 	}, "RSA key fetch", "AUTH_RSA_KEY_ERROR")
 	if err != nil {
-		return "", "", dherr.WrapAuth(err, "RSA key fetch")
+		return "", "", err
 	}
 
 	var data struct {
@@ -274,7 +273,7 @@ func completePasswordExpiryLogin(client *httpclient.Client, expiryURL string) er
 			constants.HeaderReferer: loginPageURL,
 		},
 	}, "Password expiry notice", "AUTH_PASSWORD_EXPIRY_ERROR"); err != nil {
-		return dherr.WrapAuth(err, "Password expiry notice")
+		return err
 	}
 
 	// Record the deferral ("change later"). Route through fetchWithRedirects so
@@ -287,7 +286,7 @@ func completePasswordExpiryLogin(client *httpclient.Client, expiryURL string) er
 		Body:    "{}",
 	}, "Password change deferral", "AUTH_PASSWORD_EXPIRY_ERROR")
 	if err != nil {
-		return dherr.WrapAuth(err, "Password change deferral")
+		return err
 	}
 
 	var data struct {
@@ -314,7 +313,7 @@ func completePasswordExpiryLogin(client *httpclient.Client, expiryURL string) er
 			constants.HeaderReferer: expiryURL,
 		},
 	}, "Login finalization", "AUTH_SESSION_FINALIZE_ERROR"); err != nil {
-		return dherr.WrapAuth(err, "Login finalization")
+		return err
 	}
 
 	if client.Cookie("userId") == "" {
