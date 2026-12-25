@@ -84,10 +84,19 @@ func extractWins(rows []ledgerRow) []WinningResult {
 	return wins
 }
 
+// compactYmd converts YYYY-MM-DD to YYYYMMDD, the ledger API's date format.
 func compactYmd(date string) string { return strings.ReplaceAll(date, "-", "") }
 
-// dashYmd converts YYYYMMDD (or YYYY-MM-DD) to YYYY-MM-DD.
-func dashYmd(date string) string { return datekst.AddDaysToYmd(date, 0) }
+// parseLedgerDate reads a date from outside the run (LEDGER_START_DATE, the
+// stored checkpoint) as YYYY-MM-DD, the format every ledger date below is held
+// and compared in. Dashes are ignored; anything but a real date is an error.
+func parseLedgerDate(date string) (string, error) {
+	t, err := time.Parse("20060102", compactYmd(date))
+	if err != nil {
+		return "", err
+	}
+	return t.Format(time.DateOnly), nil
+}
 
 // checkWinning returns wins drawn in the previous KST week (lotto and
 // pension). ok=false means the check failed (fetch, parse, paging, or a
@@ -99,9 +108,8 @@ func checkWinning(client *httpclient.Client, now time.Time) (wins []WinningResul
 	r := datekst.CalculatePreviousWeekRange(now)
 
 	// The API filters orders, so include earlier reservations that drew last week.
-	start := compactYmd(datekst.AddDaysToYmd(r.StartDate, -ledgerSettleLagDays))
-	end := compactYmd(r.EndDate)
-	rows, ok := fetchLedgerRows(client, start, end, perPage)
+	start := datekst.AddDaysToYmd(r.StartDate, -ledgerSettleLagDays)
+	rows, ok := fetchLedgerRows(client, start, r.EndDate, perPage)
 	if !ok {
 		logger.Error("Winning check failed (non-fatal)", logger.Fields{logger.FieldEvent: "winning_check_failed"})
 		return nil, false
@@ -163,10 +171,9 @@ func aggregateLedgerIncremental(client *httpclient.Client, startDate string, now
 	from := start
 	var purchase, winning int
 	var base *checkpoint.Checkpoint
-	if validCheckpoint(prev, start, settled) {
+	if through, ok := resumableThrough(prev, start, settled); ok {
 		base = prev
-		// Compact first: datekst's dashed-date parser assumes well-placed dashes.
-		from = compactYmd(datekst.AddDaysToYmd(compactYmd(prev.Through), 1))
+		from = datekst.AddDaysToYmd(through, 1)
 		purchase, winning = prev.Purchase, prev.Winning
 	} else if prev != nil {
 		logger.Warn("Ledger checkpoint invalid; falling back to full scan", logger.Fields{
@@ -188,15 +195,15 @@ func aggregateLedgerIncremental(client *httpclient.Client, startDate string, now
 		// sumRange invalidates stored totals: bump checkpoint.schemaVersion.
 		if p > 0 {
 			next = &checkpoint.Checkpoint{
-				Start:    dashYmd(start),
-				Through:  dashYmd(settled),
+				Start:    start,
+				Through:  settled,
 				Purchase: purchase,
 				Winning:  winning,
 			}
 		}
 	}
 	if settled >= from {
-		from = compactYmd(datekst.AddDaysToYmd(settled, 1))
+		from = datekst.AddDaysToYmd(settled, 1)
 	}
 
 	p, w, ok := sumRange(client, from, today)
@@ -207,10 +214,10 @@ func aggregateLedgerIncremental(client *httpclient.Client, startDate string, now
 }
 
 // ledgerCutoffs returns today and the settled cutoff (today −
-// ledgerSettleLagDays), both YYYYMMDD in KST.
+// ledgerSettleLagDays), both YYYY-MM-DD in KST.
 func ledgerCutoffs(now time.Time) (today, settled string) {
-	today = compactYmd(datekst.FormatKstYmd(now))
-	return today, compactYmd(datekst.AddDaysToYmd(today, -ledgerSettleLagDays))
+	today = datekst.FormatKstYmd(now)
+	return today, datekst.AddDaysToYmd(today, -ledgerSettleLagDays)
 }
 
 // CheckpointResumable reports whether aggregateLedgerIncremental would resume
@@ -222,16 +229,17 @@ func CheckpointResumable(cp *checkpoint.Checkpoint, startDate string, now time.T
 		return false
 	}
 	_, settled := ledgerCutoffs(now)
-	return validCheckpoint(cp, start, settled)
+	_, ok = resumableThrough(cp, start, settled)
+	return ok
 }
 
-// validLedgerStart returns startDate as YYYYMMDD. A malformed
+// validLedgerStart returns startDate as YYYY-MM-DD. A malformed
 // LEDGER_START_DATE (e.g. "foo", unpadded "2026-6-1") must not slip through
-// the lexical date comparisons and yield a zero summary tagged as real, so
-// anything that is not a valid YYYYMMDD date is rejected.
+// the lexical date comparisons and yield a zero summary tagged as real, so it
+// is rejected.
 func validLedgerStart(startDate string) (string, bool) {
-	start := compactYmd(startDate)
-	if _, err := time.Parse("20060102", start); err != nil {
+	start, err := parseLedgerDate(startDate)
+	if err != nil {
 		logger.Error("Ledger aggregate failed (non-fatal)", logger.Fields{
 			logger.FieldEvent: "ledger_invalid_start", logger.FieldError: err.Error(),
 		})
@@ -240,21 +248,26 @@ func validLedgerStart(startDate string) (string, bool) {
 	return start, true
 }
 
-// validCheckpoint reports whether cp can seed an incremental run: same start
-// date, a well-formed Through within [start, settled], and non-negative totals.
-// A Through past the settled cutoff may have folded in undrawn rows.
-func validCheckpoint(cp *checkpoint.Checkpoint, start, settled string) bool {
-	if cp == nil || compactYmd(cp.Start) != start || cp.Purchase < 0 || cp.Winning < 0 {
-		return false
+// resumableThrough returns the date cp has settled through when cp can seed an
+// incremental run: same start date, a well-formed Through within
+// [start, settled], and non-negative totals. A Through past the settled cutoff
+// may have folded in undrawn rows.
+func resumableThrough(cp *checkpoint.Checkpoint, start, settled string) (through string, ok bool) {
+	if cp == nil || cp.Purchase < 0 || cp.Winning < 0 {
+		return "", false
 	}
-	through := compactYmd(cp.Through)
-	if _, err := time.Parse("20060102", through); err != nil {
-		return false
+	cpStart, err := parseLedgerDate(cp.Start)
+	if err != nil || cpStart != start {
+		return "", false
 	}
-	return through >= start && through <= settled
+	through, err = parseLedgerDate(cp.Through)
+	if err != nil || through < start || through > settled {
+		return "", false
+	}
+	return through, true
 }
 
-// sumRange sums purchase and winning over [start, end] (YYYYMMDD, start ≤ end).
+// sumRange sums purchase and winning over [start, end] (YYYY-MM-DD, start ≤ end).
 // The span is walked in ledgerWindowDays windows, newest first (the API caps a
 // single query's date range), each window paged via data.total. Returns
 // ok=false if any window fails.
@@ -266,7 +279,7 @@ func sumRange(client *httpclient.Client, start, end string) (purchase, winning i
 
 	winEnd := end
 	for w := 0; w < maxWindows; w++ {
-		winStart := compactYmd(datekst.AddDaysToYmd(winEnd, -(ledgerWindowDays - 1)))
+		winStart := datekst.AddDaysToYmd(winEnd, -(ledgerWindowDays - 1))
 		if winStart < start {
 			winStart = start
 		}
@@ -286,7 +299,7 @@ func sumRange(client *httpclient.Client, start, end string) (purchase, winning i
 			// Reached the start date: the only legitimate completion.
 			return purchase, winning, true
 		}
-		winEnd = compactYmd(datekst.AddDaysToYmd(winStart, -1)) // next window ends the day before
+		winEnd = datekst.AddDaysToYmd(winStart, -1) // next window ends the day before
 	}
 
 	// Backstop exhausted without reaching start: the accumulated total is
@@ -297,14 +310,15 @@ func sumRange(client *httpclient.Client, start, end string) (purchase, winning i
 	return 0, 0, false
 }
 
-// fetchLedgerRows returns every row ordered in [strDt, endDt] (YYYYMMDD, at
-// most ledgerWindowDays apart), paging via data.total. ok=false means the rows
+// fetchLedgerRows returns every row ordered in [start, end] (YYYY-MM-DD, at most
+// ledgerWindowDays apart), paging via data.total. ok=false means the rows
 // are incomplete and the failure is logged: a page fetch failed (after one
 // retry), the ledgerMaxPages backstop ran out before data.total rows were read,
 // or data.total contradicts the rows (a negative total on any page, a
 // missing/zero total once rows were read, or an empty page before total rows
 // arrived). A partial read is never returned as complete.
-func fetchLedgerRows(client *httpclient.Client, strDt, endDt string, perPage int) (all []ledgerRow, ok bool) {
+func fetchLedgerRows(client *httpclient.Client, start, end string, perPage int) (all []ledgerRow, ok bool) {
+	strDt, endDt := compactYmd(start), compactYmd(end) // as requested and logged from here on
 	var total int
 	for page := 1; page <= ledgerMaxPages; page++ {
 		data, fetchOK := fetchLedgerPageWithRetry(client, strDt, endDt, page, perPage)
