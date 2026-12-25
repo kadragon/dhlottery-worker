@@ -79,7 +79,7 @@ Base: `https://el.dhlottery.co.kr`
 |----------|--------|---------|
 | `/game/TotalGame.jsp?LottoId=LP72` | GET | Session warm-up (el 도메인 쿠키 획득) |
 | `/game/pension720/reserveGame.jsp` | GET | 예약 페이지 (CSRF 토큰, 중복 확인) |
-| `/roundRemainTime.do` | POST (AJAX) | Remaining time check (validates reservation window) |
+| `/roundRemainTime.do` | POST (AJAX) | Remaining time check (validates reservation window); an answer without a real `DRAW_DATE` stops the reserve (`PENSION_INVALID_DRAW_DATE`) |
 | `/checkDeposit.do` | POST (AJAX) | Balance check (before reservation) |
 | `/checkMyReserve.do` | POST (AJAX) | Duplicate reservation check |
 | `/addMyReserve.do` | POST (AJAX) | Submit reservation |

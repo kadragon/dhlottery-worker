@@ -161,11 +161,14 @@ func fetchRoundRemainTime(client *httpclient.Client) (roundInfo, error) {
 		return roundInfo{}, dherr.New("Invalid round value: "+data.Round, "PENSION_INVALID_ROUND")
 	}
 
-	nextDrawDate := datekst.AddDaysToYmd(data.DrawDate, 7)
+	drawDate, err := parseOutsideDate(data.DrawDate)
+	if err != nil {
+		return roundInfo{}, dherr.New(fmt.Sprintf("Invalid draw date: %q", data.DrawDate), "PENSION_INVALID_DRAW_DATE")
+	}
 	return roundInfo{
 		currentRound:    currentRound,
 		nextRound:       currentRound + 1, // pension draws are weekly and sequential
-		nextDrawDateDot: toDotDate(nextDrawDate),
+		nextDrawDateDot: toDotDate(datekst.AddDaysToYmd(drawDate, 7)),
 	}, nil
 }
 
