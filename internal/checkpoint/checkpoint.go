@@ -236,56 +236,56 @@ func errorFields(err error) logger.Fields {
 	return logger.Fields{logger.FieldError: err.Error()}
 }
 
-// saveFailed logs a non-fatal save failure and returns false.
-func saveFailed(fields logger.Fields) bool {
+// saveFailed logs a non-fatal save failure.
+func saveFailed(fields logger.Fields) {
 	fields[logger.FieldEvent] = "checkpoint_save_failed"
 	logger.Error("Ledger checkpoint save failed (non-fatal)", fields)
-	return false
 }
 
-// Save writes cp to the gist. Returns false (after logging) when unconfigured
-// or on any error; never aborts the caller.
-func Save(cp Checkpoint) bool {
+// Save writes cp to the gist. It does nothing when the gist is unconfigured,
+// which Load has already logged. A failure is only logged: the next run
+// computes the same totals from the older checkpoint.
+func Save(cp Checkpoint) {
 	g, ok := configuredGist()
 	if !ok {
-		return false
+		return
 	}
 
 	cp.Version = schemaVersion
 	content, err := json.Marshal(cp)
 	if err != nil {
-		return saveFailed(errorFields(err))
+		saveFailed(errorFields(err))
+		return
 	}
 	if failure := g.writeFile(fileName, string(content)); failure != nil {
-		return saveFailed(failure)
+		saveFailed(failure)
+		return
 	}
 	logger.Info("Ledger checkpoint saved", logger.Fields{
 		logger.FieldEvent: "checkpoint_saved", "through": cp.Through,
 	})
-	return true
 }
 
 // SaveUndelivered overwrites the gist's undelivered-notification file with
 // content, so a notification Telegram failed to deliver is kept somewhere
-// private (this repo's run logs are public). Returns false (after logging,
-// never the content) when unconfigured or on any error; never aborts the caller.
-func SaveUndelivered(content string) bool {
+// private (this repo's run logs are public). An unconfigured gist or a failure
+// is only logged, never with the content.
+func SaveUndelivered(content string) {
 	g, ok := configuredGist()
 	if !ok {
 		logger.Warn("Undelivered notification not saved (GIST_TOKEN/GIST_ID unset)", logger.Fields{
 			logger.FieldEvent: "undelivered_save_skipped",
 		})
-		return false
+		return
 	}
 	if failure := g.writeFile(undeliveredFileName, content); failure != nil {
 		failure[logger.FieldEvent] = "undelivered_save_failed"
 		logger.Error("Undelivered notification save failed (non-fatal)", failure)
-		return false
+		return
 	}
 	logger.Info("Undelivered notification saved to gist", logger.Fields{
 		logger.FieldEvent: "undelivered_saved", "file": undeliveredFileName,
 	})
-	return true
 }
 
 // writeFile overwrites one gist file; a PATCH leaves the gist's other files

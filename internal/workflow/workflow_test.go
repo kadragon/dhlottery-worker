@@ -38,8 +38,8 @@ type fakeClient struct {
 // developer's environment.
 func TestMain(m *testing.M) {
 	loadCheckpoint = func() *checkpoint.Checkpoint { return nil }
-	saveCheckpoint = func(checkpoint.Checkpoint) bool { return true }
-	saveUndelivered = func(string) bool { return true }
+	saveCheckpoint = func(checkpoint.Checkpoint) {}
+	saveUndelivered = func(string) {}
 	os.Exit(m.Run())
 }
 
@@ -313,14 +313,11 @@ func TestRunWorkflowSendFails(t *testing.T) {
 	}
 }
 
-func installUndelivered(t *testing.T, ok bool) *[]string {
+func installUndelivered(t *testing.T) *[]string {
 	t.Helper()
 	var saved []string
 	orig := saveUndelivered
-	saveUndelivered = func(content string) bool {
-		saved = append(saved, content)
-		return ok
-	}
+	saveUndelivered = func(content string) { saved = append(saved, content) }
 	t.Cleanup(func() { saveUndelivered = orig })
 	return &saved
 }
@@ -330,11 +327,11 @@ func TestRunWorkflowSavesUndeliveredOnSendFailure(t *testing.T) {
 	t.Setenv("GITHUB_REPOSITORY", "owner/repo")
 	t.Setenv("GITHUB_RUN_ID", "123")
 	cap := installSend(t, false)
-	saved := installUndelivered(t, true)
+	saved := installUndelivered(t)
 
 	now := time.Date(2026, 10, 12, 1, 0, 0, 0, time.UTC)
 	if RunWorkflow(now, newFake()) {
-		t.Error("RunWorkflow = true, want false even when the gist write succeeds")
+		t.Error("RunWorkflow = true, want false even though the message is in the gist")
 	}
 	if len(*saved) != 1 {
 		t.Fatalf("saveUndelivered calls = %d, want 1", len(*saved))
@@ -352,7 +349,7 @@ func TestRunWorkflowUndeliveredLocalRun(t *testing.T) {
 	t.Setenv("GITHUB_REPOSITORY", "")
 	t.Setenv("GITHUB_RUN_ID", "")
 	installSend(t, false)
-	saved := installUndelivered(t, false)
+	saved := installUndelivered(t)
 
 	RunWorkflow(time.Date(2026, 10, 12, 1, 0, 0, 0, time.UTC), newFake())
 	if len(*saved) != 1 || !strings.Contains((*saved)[0], "Run: (local run)\n") {
@@ -362,7 +359,7 @@ func TestRunWorkflowUndeliveredLocalRun(t *testing.T) {
 
 func TestRunWorkflowNoUndeliveredOnSuccess(t *testing.T) {
 	installSend(t, true)
-	saved := installUndelivered(t, true)
+	saved := installUndelivered(t)
 	if !RunWorkflow(time.Now(), newFake()) {
 		t.Error("RunWorkflow = false, want true")
 	}
@@ -375,15 +372,12 @@ type checkpointCapture struct {
 	saved []checkpoint.Checkpoint
 }
 
-func installCheckpoint(t *testing.T, prev *checkpoint.Checkpoint, saveOK bool) *checkpointCapture {
+func installCheckpoint(t *testing.T, prev *checkpoint.Checkpoint) *checkpointCapture {
 	t.Helper()
 	cap := &checkpointCapture{}
 	origLoad, origSave := loadCheckpoint, saveCheckpoint
 	loadCheckpoint = func() *checkpoint.Checkpoint { return prev }
-	saveCheckpoint = func(cp checkpoint.Checkpoint) bool {
-		cap.saved = append(cap.saved, cp)
-		return saveOK
-	}
+	saveCheckpoint = func(cp checkpoint.Checkpoint) { cap.saved = append(cap.saved, cp) }
 	t.Cleanup(func() { loadCheckpoint, saveCheckpoint = origLoad, origSave })
 	return cap
 }
@@ -396,7 +390,7 @@ func TestRunWorkflowCheckpointSavedOnSuccess(t *testing.T) {
 	installSend(t, true)
 	prev := &checkpoint.Checkpoint{Start: "2020-01-01", Through: "2026-04-27", Purchase: 1000}
 	next := &checkpoint.Checkpoint{Start: "2020-01-01", Through: "2026-05-04", Purchase: 2000}
-	cap := installCheckpoint(t, prev, true)
+	cap := installCheckpoint(t, prev)
 	f := newFake()
 	f.aggNext = next
 
@@ -423,7 +417,7 @@ func TestRunWorkflowCheckpointNotSaved(t *testing.T) {
 	for name, setup := range cases {
 		t.Run(name, func(t *testing.T) {
 			installSend(t, true)
-			cap := installCheckpoint(t, prev, true)
+			cap := installCheckpoint(t, prev)
 			f := newFake()
 			setup(f)
 
@@ -436,15 +430,17 @@ func TestRunWorkflowCheckpointNotSaved(t *testing.T) {
 	}
 }
 
-func TestRunWorkflowCheckpointSaveFailureNonBlocking(t *testing.T) {
+func TestRunWorkflowFirstCheckpointSaved(t *testing.T) {
 	send := installSend(t, true)
-	installCheckpoint(t, nil, false)
+	cap := installCheckpoint(t, nil)
 	f := newFake()
 	f.aggNext = &checkpoint.Checkpoint{Start: "2020-01-01", Through: "2026-05-04"}
 	f.summary = dhlottery.LedgerSummary{CumulativePurchase: 1000}
 
-	if !RunWorkflow(time.Now(), f) {
-		t.Error("expected true despite checkpoint save failure")
+	RunWorkflow(midMonth, f)
+
+	if len(cap.saved) != 1 || cap.saved[0] != *f.aggNext {
+		t.Errorf("saved = %+v, want [%+v]", cap.saved, *f.aggNext)
 	}
 	last := send.payloads[len(send.payloads)-1]
 	if got := settlementDetail(last, "누적 구매"); got != "1,000원" {
@@ -468,7 +464,7 @@ func TestRunWorkflowForcedRescan(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			installSend(t, true)
-			cap := installCheckpoint(t, prev, true)
+			cap := installCheckpoint(t, prev)
 			f := newFake()
 			unchanged := *prev
 			f.aggNext = &unchanged
@@ -501,7 +497,7 @@ func TestRunWorkflowForcedRescan(t *testing.T) {
 func TestRunWorkflowForcedRescanFallsBackToResume(t *testing.T) {
 	installSend(t, true)
 	prev := &checkpoint.Checkpoint{Start: "2020-01-01", Through: "2026-08-31", Purchase: 2000}
-	installCheckpoint(t, prev, true)
+	installCheckpoint(t, prev)
 	f := newFake()
 	f.failFullScan = true
 	f.summary = dhlottery.LedgerSummary{CumulativePurchase: 3000}
@@ -530,7 +526,7 @@ func TestRunWorkflowCheckpointNotSavedWhenTotalsShrink(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			installSend(t, true)
-			cap := installCheckpoint(t, prev, true)
+			cap := installCheckpoint(t, prev)
 			f := newFake()
 			f.aggNext = tc.next
 

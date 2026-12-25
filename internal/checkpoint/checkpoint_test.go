@@ -138,11 +138,10 @@ func (d urlErrDoer) Do(req *http.Request) (*http.Response, error) {
 
 func TestSave(t *testing.T) {
 	configure(t)
+	logged := testutil.CaptureLogs(t)
 	stub := install(t, testutil.Sequence(testutil.JSON("{}")))
 	cp := Checkpoint{Start: "2020-01-01", Through: "2026-08-23", Purchase: 1000, Winning: 500}
-	if !Save(cp) {
-		t.Fatal("Save = false, want true")
-	}
+	Save(cp)
 	req := stub.Requests[0]
 	if req.Method != "PATCH" || req.URL != "https://api.github.com/gists/abc123" {
 		t.Errorf("request = %s %s", req.Method, req.URL)
@@ -164,36 +163,29 @@ func TestSave(t *testing.T) {
 	if err := json.Unmarshal([]byte(body.Files[fileName].Content), &got); err != nil || got != want {
 		t.Errorf("saved content = %+v (err %v), want %+v", got, err, want)
 	}
+	assertEntries(t, logged, map[string]any{
+		"level": "info", "message": "Ledger checkpoint saved", logger.FieldEvent: "checkpoint_saved", "through": "2026-08-23",
+	})
 }
 
-func TestSaveFailures(t *testing.T) {
-	cases := map[string]func(int, testutil.RecordedRequest) (testutil.StubResponse, error){
-		"network": func(int, testutil.RecordedRequest) (testutil.StubResponse, error) {
-			return testutil.StubResponse{}, errors.New("boom")
-		},
-		"non-2xx": testutil.Sequence(testutil.StubResponse{Status: 403, Body: "{}"}),
-	}
-	for name, h := range cases {
-		t.Run(name, func(t *testing.T) {
-			configure(t)
-			install(t, h)
-			if Save(Checkpoint{}) {
-				t.Error("Save = true, want false")
-			}
-		})
+// assertEntries checks that exactly the want entries were logged.
+func assertEntries(t *testing.T, logged *testutil.Logs, want ...map[string]any) {
+	t.Helper()
+	if got := logged.Entries(t); !reflect.DeepEqual(got, want) {
+		t.Errorf("log = %v, want %v", got, want)
 	}
 }
 
 func TestSaveUnconfigured(t *testing.T) {
 	t.Setenv("GIST_TOKEN", "")
 	t.Setenv("GIST_ID", "")
+	logged := testutil.CaptureLogs(t)
 	stub := install(t, testutil.Sequence(testutil.JSON("{}")))
-	if Save(Checkpoint{}) {
-		t.Error("Save = true, want false")
-	}
+	Save(Checkpoint{})
 	if len(stub.Requests) != 0 {
 		t.Errorf("expected no request when unconfigured, got %d", len(stub.Requests))
 	}
+	assertEntries(t, logged)
 }
 
 // A checkpoint written under a different aggregation schema (or before
@@ -257,9 +249,11 @@ func TestSaveRetriesTransientFailureOnce(t *testing.T) {
 	for name, status := range transientCases {
 		t.Run(name, func(t *testing.T) {
 			configure(t)
+			logged := testutil.CaptureLogs(t)
 			stub := install(t, transientThen(status, testutil.JSON("{}")))
-			if !Save(Checkpoint{Start: "2020-01-01", Through: "2026-08-23"}) {
-				t.Fatal("Save = false, want true after retry")
+			Save(Checkpoint{Start: "2020-01-01", Through: "2026-08-23"})
+			if entries := logged.Entries(t); len(entries) != 2 || entries[1][logger.FieldEvent] != "checkpoint_saved" {
+				t.Errorf("log = %v, want a retry, then the save", entries)
 			}
 			if len(stub.Requests) != 2 {
 				t.Fatalf("requests = %d, want 2", len(stub.Requests))
@@ -280,9 +274,7 @@ func TestRetryGivesUpAfterSecondAttempt(t *testing.T) {
 	if cp := Load(); cp != nil {
 		t.Errorf("Load = %+v, want nil", cp)
 	}
-	if Save(Checkpoint{}) {
-		t.Error("Save = true, want false")
-	}
+	Save(Checkpoint{})
 	if len(stub.Requests) != 4 {
 		t.Errorf("requests = %d, want 4 (2 per call)", len(stub.Requests))
 	}
@@ -294,9 +286,7 @@ func TestNoRetryOnPermanentStatus(t *testing.T) {
 	if cp := Load(); cp != nil {
 		t.Errorf("Load = %+v, want nil", cp)
 	}
-	if Save(Checkpoint{}) {
-		t.Error("Save = true, want false")
-	}
+	Save(Checkpoint{})
 	if len(stub.Requests) != 2 {
 		t.Errorf("requests = %d, want 2 (1 per call)", len(stub.Requests))
 	}
@@ -358,9 +348,7 @@ func TestSaveUndelivered(t *testing.T) {
 
 	stub := install(t, testutil.Sequence(testutil.JSON("{}")))
 	content := "생성: 2026-10-12 10:00 KST\n\n✅ **잔액 12345**"
-	if !SaveUndelivered(content) {
-		t.Fatal("SaveUndelivered = false, want true")
-	}
+	SaveUndelivered(content)
 	if len(stub.Requests) != 1 {
 		t.Fatalf("requests = %d, want 1", len(stub.Requests))
 	}
@@ -385,36 +373,25 @@ func TestSaveUndelivered(t *testing.T) {
 	if logs := logged.String(); strings.Contains(logs, "12345") || strings.Contains(logs, "abc123") {
 		t.Errorf("logs leak content or gist ID: %q", logs)
 	}
-}
-
-func TestSaveUndeliveredFailures(t *testing.T) {
-	cases := map[string]func(int, testutil.RecordedRequest) (testutil.StubResponse, error){
-		"network": func(int, testutil.RecordedRequest) (testutil.StubResponse, error) {
-			return testutil.StubResponse{}, errors.New("boom")
-		},
-		"non-2xx": testutil.Sequence(testutil.StubResponse{Status: 404, Body: "{}"}),
-	}
-	for name, h := range cases {
-		t.Run(name, func(t *testing.T) {
-			configure(t)
-			install(t, h)
-			if SaveUndelivered("x") {
-				t.Error("SaveUndelivered = true, want false")
-			}
-		})
-	}
+	assertEntries(t, logged, map[string]any{
+		"level": "info", "message": "Undelivered notification saved to gist",
+		logger.FieldEvent: "undelivered_saved", "file": "undelivered-notification.md",
+	})
 }
 
 func TestSaveUndeliveredUnconfigured(t *testing.T) {
 	t.Setenv("GIST_TOKEN", "")
 	t.Setenv("GIST_ID", "")
+	logged := testutil.CaptureLogs(t)
 	stub := install(t, testutil.Sequence(testutil.JSON("{}")))
-	if SaveUndelivered("x") {
-		t.Error("SaveUndelivered = true, want false")
-	}
+	SaveUndelivered("x")
 	if len(stub.Requests) != 0 {
 		t.Errorf("expected no request when unconfigured, got %d", len(stub.Requests))
 	}
+	assertEntries(t, logged, map[string]any{
+		"level": "warn", "message": "Undelivered notification not saved (GIST_TOKEN/GIST_ID unset)",
+		logger.FieldEvent: "undelivered_save_skipped",
+	})
 }
 
 // The gist counts as set up only with both the token and the ID.
@@ -438,14 +415,18 @@ func TestConfigured(t *testing.T) {
 // HTTP status.
 func TestFailureLogEntries(t *testing.T) {
 	type operation struct {
-		call                  func() bool
+		call                  func(t *testing.T)
 		level, message, event string
 	}
-	load := operation{func() bool { return Load() != nil },
+	load := operation{func(t *testing.T) {
+		if cp := Load(); cp != nil {
+			t.Errorf("Load = %+v, want nil", cp)
+		}
+	},
 		"warn", "Ledger checkpoint load failed; falling back to full scan", "checkpoint_load_failed"}
-	save := operation{func() bool { return Save(Checkpoint{}) },
+	save := operation{func(*testing.T) { Save(Checkpoint{}) },
 		"error", "Ledger checkpoint save failed (non-fatal)", "checkpoint_save_failed"}
-	undelivered := operation{func() bool { return SaveUndelivered("x") },
+	undelivered := operation{func(*testing.T) { SaveUndelivered("x") },
 		"error", "Undelivered notification save failed (non-fatal)", "undelivered_save_failed"}
 	forbidden := testutil.StubResponse{Status: 403, Body: "{}"}
 
@@ -477,9 +458,7 @@ func TestFailureLogEntries(t *testing.T) {
 			})
 			logged := testutil.CaptureLogs(t)
 
-			if tc.op.call() {
-				t.Fatal("the call succeeded, want a failure")
-			}
+			tc.op.call(t)
 
 			want := map[string]any{"level": tc.op.level, "message": tc.op.message, logger.FieldEvent: tc.op.event}
 			if _, isError := tc.reason.(string); isError {
