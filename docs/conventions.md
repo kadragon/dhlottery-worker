@@ -42,7 +42,7 @@ Three shapes are in use. Pick the one that matches the orchestrator's treatment 
 ## Package Structure
 
 - Domain logic lives in `internal/dhlottery` as unexported functions; the exported facade `Client` assembles them into workflow steps.
-- Leaf packages (`env`, `format`, `datekst`, `dherr`, `logger`, `constants`) import nothing else in the repo.
+- Leaf packages (`env`, `format`, `datekst`, `dherr`, `logger`, `constants`) import nothing else in the repo, except that `logger` reads `DEBUG` through `env`.
 - New domain functions follow the pattern: accept `*httpclient.Client` + typed params → return a typed result or a `dherr.Error`.
 
 ## Naming

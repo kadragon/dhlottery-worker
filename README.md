@@ -7,7 +7,7 @@ DHLottery(동행복권) 자동 구매와 알림을 위한 GitHub Actions 기반 
 - 🎰 자동 로또 구매 (주 5게임)
 - 🎫 연금복권720+ 다음 주 예약 구매
 - 💰 잔액 모니터링
-- 🏆 당첨 확인
+- 🏆 지난주 당첨 확인과 누적 구매·당첨 결산
 - 📱 Telegram 통합 알림 (1회 실행당 단일 메시지)
 - ⏰ 스케줄 실행 (매주 월요일 10:00 KST)
 
@@ -116,18 +116,21 @@ GitHub Actions로 자동 실행됩니다.
 1. **세션 초기화** → GET `/login` (DHJSESSIONID 쿠키 발급)
 2. **RSA 키 조회** → GET `/login/selectRsaModulus.do`
 3. **인증** → POST `/login/securityLoginCheck.do` (RSA 암호화 로그인)
-4. **계정 조회** → 잔액 `/mypage/selectUserMndp.do`, 회차 `/lt645/selectThsLt645Info.do`
-5. **잔액 확인** → 최소 잔액(10,000원) 확인
-6. **로또 구매** → `/olotto/game/egovUserReadySocket.json` → `/olotto/game/execBuy.do`
-7. **연금복권 예약** → 다음 주 연금복권720+ 자동 예약 구매
+4. **계정 조회** → 회차 `/lt645/selectThsLt645Info.do`, 잔액 `/mypage/selectUserMndp.do`
+5. **잔액 확인** → 최소 잔액(10,000원)보다 적으면 충전 페이지만 열고 입금을 요청하며, 6~7단계는 건너뜀
+6. **연금복권 예약** → 다음 주 연금복권720+ 자동 예약 구매
+7. **로또 구매** → `/olotto/game/egovUserReadySocket.json` → `/olotto/game/execBuy.do`
 8. **당첨 확인** → `/mypage/selectMyLotteryledger.do` (로또·연금복권 구매 내역)
-9. **통합 알림** → 모든 결과를 단일 Telegram 메시지로 전송
+9. **주간 결산** → 같은 구매 내역으로 누적 구매·당첨 금액 계산
+10. **통합 알림** → 모든 결과를 단일 Telegram 메시지로 전송
+
+로그인에 실패하면 4~9단계를 건너뛰고 오류만 알립니다.
 
 ## 비즈니스 규칙
 
 - **최소 잔액**: 10,000원 (로또 5게임 5,000원 + 연금복권 예약 5,000원)
 - **로또 구매 방식**: 자동 번호 생성 (genType "0")
-- **연금복권720+**: 다음 주 회차 자동 예약, 별도 EL 예치금 사용
+- **연금복권720+**: 다음 주 회차 자동 예약, 이미 예약한 회차는 건너뜀
 - **당첨 확인 범위**: 이전 주(월~일, KST)에 추첨한 로또와 연금복권, 등수와 관계없이 당첨금을 모두 합산
 - **알림 방식**: 1회 실행당 모든 결과를 단일 Telegram 메시지로 통합 전송
 - **실행 시간**: 매주 월요일 10:00 KST
@@ -136,7 +139,8 @@ GitHub Actions로 자동 실행됩니다.
 
 - 모든 인증 정보는 GitHub Secrets로 관리
 - 로그/코드에 민감 정보 저장 금지
-- 상태 없는 실행 (영구 저장 없음)
+- 쿠키는 메모리에만 보관하고 디스크에는 아무것도 저장하지 않음
+- 선택 사항인 비밀 gist(`GIST_TOKEN`, `GIST_ID`)를 설정하면 누적 결산 체크포인트와 전송에 실패한 알림만 그곳에 저장 ([설정 방법](docs/runbook.md))
 - 개인 용도 전제
 
 ## 테스트
@@ -150,7 +154,7 @@ GitHub Actions로 자동 실행됩니다.
 ### 테스트 커버리지
 
 - 커버리지 게이트: 전체 statement **85%** 이상 (CI에서 강제)
-- DHLottery 실 HTML 기반 픽스처 (`internal/dhlottery/testdata/`)
+- DHLottery JSON API 응답 형식의 픽스처 (`internal/dhlottery/testdata/`)
 - 주입형 `Doer`(`internal/testutil`)로 실제 `httpclient.Client`를 구동하는 결정적 통합 테스트
 
 ## 유지보수
@@ -180,7 +184,8 @@ DEBUG=true go run ./cmd/worker
 
 ### 인증 흐름 (2026-01 기준)
 - 세션 초기화 후 RSA 키 조회 및 암호화 로그인 수행
-- 로그인 응답이 3xx일 수 있으며, `loginSuccess.do` 포함 여부로 성공 판단
+- 응답이 `loginSuccess.do`로 이동하거나, `userId` 쿠키가 있거나, 본문에 `isLoggedIn = true`가 있으면 성공으로 판단
+- 비밀번호 변경 안내(`ExpryPswdNoti`)로 이동하면 변경을 미루고 로그인을 마침
 - 리다이렉트는 수동 처리
 
 ### 계정 정보
@@ -195,8 +200,8 @@ DEBUG=true go run ./cmd/worker
 
 ### 연금복권720+ 예약
 - 다음 주 회차 자동 예약 구매
-- EL 예치금 잔액 별도 확인
-- 잔액 부족 시 에러 없이 건너뜀
+- 예약 직전에 EL 사이트의 `/checkDeposit.do`로 예치금을 다시 확인
+- 예치금이 부족하면 경고를 알리고 건너뜀
 
 ### 당첨 확인
 - 구매 내역: `/mypage/selectMyLotteryledger.do` JSON API (당첨금 `ltWnAmt`, 추첨일 `epsdRflDt`)
@@ -205,9 +210,9 @@ DEBUG=true go run ./cmd/worker
 - 조회나 파싱에 실패하면 0원이 아니라 `조회 실패`로 표시
 
 ### 알림 통합
-- NotificationCollector로 실행 중 모든 알림을 버퍼링
+- 각 모듈은 알림을 직접 보내지 않고 `notify.Collector`에 모음
 - 실행 종료 시 단일 Telegram 메시지로 통합 전송 (`---` 구분자)
-- 개별 모듈은 collector 없이도 동작 (하위 호환)
+- 재시도 후에도 전송하지 못하면 종료 코드 2로 끝나고, gist를 설정했으면 메시지를 그곳에 저장
 
 ## 참고
 
