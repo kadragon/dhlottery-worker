@@ -222,14 +222,28 @@ func (g gist) readCheckpoint() (*Checkpoint, logger.Fields) {
 	if !found {
 		return nil, errorFields(errors.New("gist file " + fileName + " not found"))
 	}
-	var cp Checkpoint
+	// Both totals must be present. Resuming with an implicit zero would
+	// skip every order through the checkpoint date.
+	var cp struct {
+		Version  int    `json:"version"`
+		Start    string `json:"start"`
+		Through  string `json:"through"`
+		Purchase *int   `json:"purchase"`
+		Winning  *int   `json:"winning"`
+	}
 	if err := json.Unmarshal([]byte(file.Content), &cp); err != nil {
 		return nil, errorFields(httpclient.StripJSONValue(err)) // the value can be a total
 	}
 	if cp.Version != schemaVersion {
 		return nil, errorFields(fmt.Errorf("checkpoint schema version %d, want %d", cp.Version, schemaVersion))
 	}
-	return &cp, nil
+	if cp.Purchase == nil || cp.Winning == nil {
+		return nil, errorFields(errors.New("checkpoint missing purchase or winning total"))
+	}
+	return &Checkpoint{
+		Version: cp.Version, Start: cp.Start, Through: cp.Through,
+		Purchase: *cp.Purchase, Winning: *cp.Winning,
+	}, nil
 }
 
 func errorFields(err error) logger.Fields {
