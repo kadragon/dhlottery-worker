@@ -2,7 +2,6 @@ package dhlottery
 
 import (
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -90,12 +89,20 @@ func (r ledgerRow) prize() int {
 	return max(r.LtWnAmt, 0)
 }
 
-// extractWins returns the winning rows.
-func extractWins(rows []ledgerRow) []WinningResult {
+// extractWins returns wins drawn in [start, end]. A prize without a valid
+// draw date cannot be assigned to a week, so discard the partial result.
+func extractWins(rows []ledgerRow, start, end string) ([]WinningResult, bool) {
 	var wins []WinningResult
 	for _, row := range rows {
 		prize := row.prize()
 		if prize == 0 {
+			continue
+		}
+		draw, err := datekst.ParseYmd(row.EpsdRflDt)
+		if err != nil {
+			return nil, false
+		}
+		if draw < start || draw > end {
 			continue
 		}
 		wins = append(wins, WinningResult{
@@ -105,15 +112,15 @@ func extractWins(rows []ledgerRow) []WinningResult {
 			Product:     row.LtGdsNm,
 		})
 	}
-	return wins
+	return wins, true
 }
 
 // compactYmd converts YYYY-MM-DD to YYYYMMDD, the ledger API's date format.
 func compactYmd(date string) string { return strings.ReplaceAll(date, "-", "") }
 
 // checkWinning returns wins drawn in the previous KST week (lotto and
-// pension). ok=false means the check failed (fetch, parse, paging, or a
-// data.total that contradicts the rows), which is not the same as a week
+// pension). A failed fetch, invalid winning draw date, paging error or
+// inconsistent row count can fail the check (ok=false). This differs from a week
 // without wins. Non-fatal by design: the caller shows either in the weekly
 // settlement, so this function does not push payloads.
 func checkWinning(client *httpclient.Client, now time.Time) (wins []WinningResult, ok bool) {
@@ -123,14 +130,13 @@ func checkWinning(client *httpclient.Client, now time.Time) (wins []WinningResul
 	// The API filters orders, so include earlier reservations that drew last week.
 	start := datekst.AddDaysToYmd(r.StartDate, -ledgerSettleLagDays)
 	rows, ok := fetchLedgerRows(client, start, r.EndDate, perPage)
+	if ok {
+		wins, ok = extractWins(rows, r.StartDate, r.EndDate)
+	}
 	if !ok {
 		logger.Error("Winning check failed (non-fatal)", logger.Fields{logger.FieldEvent: "winning_check_failed"})
-		return nil, false
 	}
-	rows = slices.DeleteFunc(rows, func(row ledgerRow) bool {
-		return row.EpsdRflDt < r.StartDate || row.EpsdRflDt > r.EndDate
-	})
-	return extractWins(rows), true
+	return wins, ok
 }
 
 // ledgerWindowDays is the per-query date span. The ledger API silently returns
