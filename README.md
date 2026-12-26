@@ -178,7 +178,7 @@ DEBUG=true go run ./cmd/worker
 
 ### 로또 구매 절차
 
-`/olotto/game/egovUserReadySocket.json`에서 구매 준비 정보를 받은 뒤 필요한 헤더와 날짜를 포함해 `/olotto/game/execBuy.do`로 구매를 요청을 보냅니다.
+`/olotto/game/egovUserReadySocket.json`에서 구매 준비 정보를 받은 뒤 필요한 헤더와 날짜를 포함해 `/olotto/game/execBuy.do`로 구매 요청을 보냅니다.
 성공하면 구매 전 잔액에서 구매액을 뺀 금액을 알립니다. 실패하면 오류를 알림에 넣고 다음 단계로 넘어갑니다.
 
 ### 연금복권720+ 예약
@@ -187,10 +187,10 @@ DEBUG=true go run ./cmd/worker
 
 ### 당첨 확인
 
-`/mypage/selectMyLotteryledger.do`에서 구매 내역을 조회합니다. 미리 예약한 연금복권도 포함하려고 지난주 월요일보다 35일 앞선 주문부터 조회합니다.
-추첨일(`epsdRflDt`)을 기준으로 지난주 당첨금(`ltWnAmt`)을 더합니다.
+`/mypage/selectMyLotteryledger.do`에서 구매 내역을 조회합니다. 미리 예약한 연금복권도 포함하려고 지난주 월요일보다 35일 앞선 주문부터 살펴봅니다.
+추첨일(`epsdRflDt`)을 기준으로 지난주 당첨금(`ltWnAmt`)을 합산합니다.
 
-구매 내역을 읽지 못하거나 당첨 내역의 추첨일을 확인할 수 없으면 `지난주 당첨`에 `조회 실패`를 표시합니다. 누적 결산은 추첨일과 별개로 계산합니다.
+구매 내역을 읽지 못하거나 당첨 내역의 추첨일을 확인할 수 없으면 `지난주 당첨`에는 `조회 실패`가 표시됩니다. 누적 결산은 추첨일과 별개로 계산합니다.
 
 ### 누적 결산
 
