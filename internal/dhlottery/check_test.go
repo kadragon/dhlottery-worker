@@ -49,8 +49,8 @@ func TestExtractWins(t *testing.T) {
 	if err := json.Unmarshal([]byte(ledgerFixture(t)), &data); err != nil {
 		t.Fatal(err)
 	}
-	wins := extractWins(data.Data.List)
-	if len(wins) != 3 {
+	wins, ok := extractWins(data.Data.List, "2026-05-01", "2026-05-31")
+	if !ok || len(wins) != 3 {
 		t.Fatalf("expected 3 wins, got %d: %+v", len(wins), wins)
 	}
 
@@ -69,7 +69,7 @@ func TestExtractWins(t *testing.T) {
 }
 
 func TestExtractWinsEmpty(t *testing.T) {
-	if got := extractWins(nil); len(got) != 0 {
+	if got, ok := extractWins(nil, "2026-05-01", "2026-05-31"); !ok || len(got) != 0 {
 		t.Errorf("extractWins(nil) = %+v", got)
 	}
 	// Only lost / undrawn rows -> no wins.
@@ -77,7 +77,7 @@ func TestExtractWinsEmpty(t *testing.T) {
 	if err := json.Unmarshal([]byte(`[{"ltEpsd":100,"ltWnAmt":0},{"ltEpsd":101,"ltWnAmt":null}]`), &rows); err != nil {
 		t.Fatal(err)
 	}
-	if got := extractWins(rows); len(got) != 0 {
+	if got, ok := extractWins(rows, "2026-05-01", "2026-05-31"); !ok || len(got) != 0 {
 		t.Errorf("expected no wins, got %+v", got)
 	}
 }
@@ -85,10 +85,12 @@ func TestExtractWinsEmpty(t *testing.T) {
 // A winning row without a rank is still a win, with rank 0.
 func TestExtractWinsWithoutRank(t *testing.T) {
 	var rows []ledgerRow
-	if err := json.Unmarshal([]byte(`[{"ltEpsd":100,"ltWnAmt":5000,"wnRnk":null}]`), &rows); err != nil {
+	if err := json.Unmarshal([]byte(`[{"ltEpsd":100,"ltWnAmt":5000,"wnRnk":null,"epsdRflDt":"2026-05-16"}]`), &rows); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := extractWins(rows), []WinningResult{{RoundNumber: 100, PrizeAmount: 5000}}; !reflect.DeepEqual(got, want) {
+	got, ok := extractWins(rows, "2026-05-01", "2026-05-31")
+	want := []WinningResult{{RoundNumber: 100, PrizeAmount: 5000}}
+	if !ok || !reflect.DeepEqual(got, want) {
 		t.Errorf("extractWins = %+v, want %+v", got, want)
 	}
 }
@@ -168,6 +170,17 @@ func TestCheckWinningPensionDrawWeek(t *testing.T) {
 	}
 }
 
+func TestCheckWinningCompactDrawDate(t *testing.T) {
+	client, _ := checkClient(testutil.JSON(`{"data":{"total":2,"list":[
+		{"epsdRflDt":"20260521","ltWnAmt":5000},
+		{"epsdRflDt":"20260517","ltWnAmt":1000}
+	]}}`))
+	got, ok := checkWinning(client, parseTime(t, "2026-05-25T10:00:00+09:00"))
+	if !ok || len(got) != 1 || got[0].PrizeAmount != 5000 {
+		t.Fatalf("expected only the May 21 win, got %+v, ok=%v", got, ok)
+	}
+}
+
 func TestCheckWinningPages(t *testing.T) {
 	stub := &testutil.StubDoer{Handler: testutil.Sequence(
 		testutil.JSON(`{"data":{"total":2,"list":[{"epsdRflDt":"2026-05-18","ltWnAmt":5000}]}}`),
@@ -201,6 +214,11 @@ func TestCheckWinningFailures(t *testing.T) {
 		responses []testutil.StubResponse
 		requests  int
 	}{
+		"missing draw date": {[]testutil.StubResponse{testutil.JSON(`{"data":{"total":1,"list":[{"ltWnAmt":5000}]}}`)}, 1},
+		"invalid draw date after a win": {[]testutil.StubResponse{testutil.JSON(`{"data":{"total":2,"list":[
+			{"epsdRflDt":"2025-12-10","ltWnAmt":5000},
+			{"epsdRflDt":"2025-12-32","ltWnAmt":1000}
+		]}}`)}, 1},
 		"transient status twice": {[]testutil.StubResponse{{Status: 503}}, 2},
 		"permanent status":       {[]testutil.StubResponse{{Status: 404}}, 1},
 		"unparseable body":       {[]testutil.StubResponse{{Status: 200, Body: "<html>not json</html>"}}, 1},
