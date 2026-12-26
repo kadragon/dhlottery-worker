@@ -478,3 +478,27 @@ func TestFailureLogEntries(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadCheckpointTotals(t *testing.T) {
+	configure(t)
+	const prefix = `{"version":1,"start":"2020-01-01","through":"2026-08-23",`
+	for name, fields := range map[string]string{
+		"missing purchase": `"winning":500}`,
+		"missing winning":  `"purchase":1000}`,
+		"null purchase":    `"purchase":null,"winning":500}`,
+		"null winning":     `"purchase":1000,"winning":null}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			install(t, testutil.Sequence(testutil.JSON(gistBody(t, prefix+fields))))
+			if cp := Load(); cp != nil {
+				t.Fatalf("Load = %+v, want nil to force a full scan", cp)
+			}
+		})
+	}
+	t.Run("explicit zeros", func(t *testing.T) {
+		install(t, testutil.Sequence(testutil.JSON(gistBody(t, prefix+`"purchase":0,"winning":0}`))))
+		if cp := Load(); cp == nil || cp.Purchase != 0 || cp.Winning != 0 {
+			t.Fatalf("Load = %+v, want a checkpoint with zero totals", cp)
+		}
+	})
+}
