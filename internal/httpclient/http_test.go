@@ -200,6 +200,16 @@ func TestCookieValues(t *testing.T) {
 	}
 }
 
+func TestLongCookieLifetime(t *testing.T) {
+	client, _ := newClient(testutil.Sequence(setCookieResp("session=active; Max-Age=9999999999")))
+	if _, err := client.Fetch("https://example.com", httpclient.RequestOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := client.Cookie("session"); got != "active" {
+		t.Errorf("cookie with a long positive lifetime = %q, want active", got)
+	}
+}
+
 func TestCookieExpiresBetweenRequests(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		client, _ := newClient(testutil.Sequence(setCookieResp("session=short; Max-Age=1", "lang=ko")))

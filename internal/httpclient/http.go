@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -136,7 +137,9 @@ func (c *Client) capture(cookie *http.Cookie) {
 	// Max-Age takes precedence over Expires. net/http maps Max-Age=0 to -1.
 	expires := cookie.Expires
 	if cookie.MaxAge != 0 {
-		expires = time.Now().Add(time.Duration(cookie.MaxAge) * time.Second)
+		// Cap seconds before converting to nanoseconds to avoid wrapping into the past.
+		seconds := min(int64(cookie.MaxAge), math.MaxInt64/int64(time.Second))
+		expires = time.Now().Add(time.Duration(seconds) * time.Second)
 	}
 	// Preserve quoting on the wire while exposing the decoded value to callers.
 	req := http.Request{Header: make(http.Header)}
