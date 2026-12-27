@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -95,6 +97,24 @@ func sendOnce(text string) (*http.Response, error) {
 	return resp, httpclient.StripURL(err)
 }
 
+// telegramRetryAfter reads the requested delay in seconds. A missing
+// delay leaves the regular retry schedule in effect.
+func telegramRetryAfter(resp *http.Response) int64 {
+	seconds, err := strconv.ParseInt(resp.Header.Get("Retry-After"), 10, 64)
+	if err == nil && seconds > 0 {
+		return seconds
+	}
+	var result struct {
+		Parameters struct {
+			RetryAfter int64 `json:"retry_after"`
+		} `json:"parameters"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return 0
+	}
+	return max(result.Parameters.RetryAfter, 0)
+}
+
 // sendTelegramMessage posts text to the Telegram API, retrying transient
 // failures. Returns true on success, false after exhausting retries or on a
 // permanent error.
@@ -118,19 +138,42 @@ func sendTelegramMessage(text string) bool {
 		}
 
 		status := resp.StatusCode
-		_ = resp.Body.Close()
+		defer resp.Body.Close() //nolint:errcheck
 
 		if status >= 200 && status < 300 {
-			sent = true
+			// A 2xx without confirmation is ambiguous. Preserve the message
+			// through the workflow's failure path without resending it.
+			var result struct {
+				OK bool `json:"ok"`
+			}
+			body, err := io.ReadAll(resp.Body)
+			sent = err == nil && json.Unmarshal(body, &result) == nil && result.OK
+			if !sent {
+				logger.Error("Telegram delivery was not confirmed", logger.Fields{
+					logger.FieldEvent: failureEvent, logger.FieldStatus: status,
+				})
+			}
 			return false, 0
 		}
 
 		if httpclient.TransientStatus(status) {
 			if !final {
+				var wait time.Duration
+				if status == http.StatusTooManyRequests {
+					const maxWaitSeconds = 10 // Same bound as the checkpoint retry.
+					seconds := telegramRetryAfter(resp)
+					if seconds > maxWaitSeconds {
+						logger.Error("Telegram rate limit exceeds retry wait", logger.Fields{
+							logger.FieldEvent: failureEvent, logger.FieldStatus: status,
+						})
+						return false, 0
+					}
+					wait = time.Duration(seconds) * time.Second
+				}
 				logger.Warn("Telegram API error, retrying", logger.Fields{
 					logger.FieldEvent: "telegram_retry_attempt", "attempt": i + 1, logger.FieldStatus: status,
 				})
-				return true, 0
+				return true, wait
 			}
 			logger.Error("Telegram notification failed after retries", logger.Fields{
 				logger.FieldEvent: "telegram_final_failure", "failureEvent": failureEvent,

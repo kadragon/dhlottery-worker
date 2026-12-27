@@ -120,6 +120,13 @@ const forcedRescanLastDay = "07"
 // saveCheckpoint and never affects the settlement (Golden Rule #2).
 func aggregateLedger(client Client, now time.Time) (dhlottery.LedgerSummary, bool) {
 	prev := loadCheckpoint()
+	// Only a usable checkpoint can seed a fallback or veto a fresh scan.
+	if prev != nil && !dhlottery.CheckpointResumable(prev, now) {
+		logger.Warn("Ledger checkpoint invalid; falling back to full scan", logger.Fields{
+			logger.FieldEvent: "checkpoint_invalid", "start": prev.Start, "through": prev.Through,
+		})
+		prev = nil
+	}
 	var summary dhlottery.LedgerSummary
 	var next *checkpoint.Checkpoint
 	var ok bool
@@ -128,16 +135,32 @@ func aggregateLedger(client Client, now time.Time) (dhlottery.LedgerSummary, boo
 			logger.FieldEvent: "checkpoint_forced_rescan",
 		})
 		summary, next, ok = client.AggregateLedgerIncremental(now, nil)
+		if ok && shrinks(prev, next) {
+			// Recover the notification from the last settled range. Keep
+			// that checkpoint intact until a consistent scan can replace it.
+			summary, _, ok = client.AggregateLedgerIncremental(now, prev)
+			return summary, ok
+		}
 		if !ok && prev != nil {
 			summary, next, ok = client.AggregateLedgerIncremental(now, prev)
 		}
 	} else {
 		summary, next, ok = client.AggregateLedgerIncremental(now, prev)
 	}
-	if ok && next != nil && (prev == nil || *next != *prev) && !shrinks(prev, next) {
+	if ok && next != nil && checkpointChanged(prev, *next) {
 		saveCheckpoint(*next)
 	}
 	return summary, ok
+}
+
+// checkpointChanged ignores the schema version supplied by Save after
+// aggregation. Load has already validated the stored version.
+func checkpointChanged(prev *checkpoint.Checkpoint, next checkpoint.Checkpoint) bool {
+	if prev == nil {
+		return true
+	}
+	next.Version = prev.Version
+	return next != *prev
 }
 
 // shrinks reports (and logs) a next checkpoint whose totals fall below prev's
@@ -146,8 +169,17 @@ func aggregateLedger(client Client, now time.Time) (dhlottery.LedgerSummary, boo
 // would freeze the undercount in, so the stored checkpoint is kept instead.
 // Run logs are public, so the entry names the totals that fell, never an amount.
 func shrinks(prev, next *checkpoint.Checkpoint) bool {
-	if prev == nil || prev.Start != next.Start {
+	if prev == nil {
 		return false
+	}
+	if next == nil {
+		// A successful full scan without settled orders has zero settled totals.
+		next = &checkpoint.Checkpoint{}
+	} else if prev.Start != next.Start {
+		start, err := datekst.ParseYmd(prev.Start)
+		if err != nil || start != next.Start {
+			return false
+		}
 	}
 	var shrank []string
 	if next.Purchase < prev.Purchase {

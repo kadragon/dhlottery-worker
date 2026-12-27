@@ -32,6 +32,8 @@ type fakeClient struct {
 	aggPrevs     []*checkpoint.Checkpoint
 	aggNext      *checkpoint.Checkpoint
 	failFullScan bool // fail only calls with prev == nil
+	failResume   bool
+	resumed      *dhlottery.LedgerSummary
 
 	login, checkDeposit, reserve, buy, checkWinning, aggregate int
 }
@@ -77,6 +79,12 @@ func (f *fakeClient) AggregateLedgerIncremental(_ time.Time, prev *checkpoint.Ch
 	f.aggPrevs = append(f.aggPrevs, prev)
 	if prev == nil && f.failFullScan {
 		return dhlottery.LedgerSummary{}, nil, false
+	}
+	if prev != nil && f.failResume {
+		return dhlottery.LedgerSummary{}, nil, false
+	}
+	if prev != nil && f.resumed != nil {
+		return *f.resumed, prev, true
 	}
 	return f.summary, f.aggNext, f.summaryOK
 }
@@ -376,6 +384,7 @@ type checkpointCapture struct {
 
 func installCheckpoint(t *testing.T, prev *checkpoint.Checkpoint) *checkpointCapture {
 	t.Helper()
+	t.Setenv("LEDGER_START_DATE", "20200101")
 	cap := &checkpointCapture{}
 	origLoad, origSave := loadCheckpoint, saveCheckpoint
 	loadCheckpoint = func() *checkpoint.Checkpoint { return prev }
@@ -555,5 +564,78 @@ func TestRunWorkflowCheckpointNotSavedWhenTotalsShrink(t *testing.T) {
 				t.Errorf("entries = %v, want %v", got, want)
 			}
 		})
+	}
+}
+
+func TestInvalidCheckpointCannotBlockReplacement(t *testing.T) {
+	prev := &checkpoint.Checkpoint{Start: "2020-01-01", Through: "invalid", Purchase: 9000}
+	cp := installCheckpoint(t, prev)
+	f := newFake()
+	f.aggNext = &checkpoint.Checkpoint{Start: prev.Start, Through: "2026-09-07", Purchase: 5000}
+	if _, ok := aggregateLedger(f, midMonth); !ok || len(cp.saved) != 1 || cp.saved[0] != *f.aggNext {
+		t.Errorf("ok=%t saved=%v, want replacement after full scan", ok, cp.saved)
+	}
+}
+
+func TestForcedRescanDoesNotRetryInvalidCheckpoint(t *testing.T) {
+	installCheckpoint(t, &checkpoint.Checkpoint{Start: "2021-01-01", Through: "2026-08-24"})
+	f := newFake()
+	f.failFullScan = true
+	if _, ok := aggregateLedger(f, firstMonday); ok || f.aggregate != 1 {
+		t.Errorf("ok=%t scans=%d, want a single failed scan", ok, f.aggregate)
+	}
+}
+
+func TestForcedRescanDoesNotReportShrinkingTotals(t *testing.T) {
+	for name, next := range map[string]*checkpoint.Checkpoint{
+		"short":         {Start: "2020-01-01", Through: "2026-08-31", Purchase: 1000},
+		"empty":         nil,
+		"compact start": {Start: "2020-01-01", Through: "2026-08-31", Purchase: 1000},
+	} {
+		t.Run(name, func(t *testing.T) {
+			send := installSend(t, true)
+			prev := &checkpoint.Checkpoint{Start: "2020-01-01", Through: "2026-08-24", Purchase: 2000}
+			if name == "compact start" {
+				prev.Start = "20200101"
+			}
+			cp := installCheckpoint(t, prev)
+			f := newFake()
+			f.aggNext = next
+			f.failResume = true
+			// Recent orders can hide a short settled range in the overall total.
+			f.summary.CumulativePurchase = 10000
+			RunWorkflow(firstMonday, f)
+			last := send.payloads[len(send.payloads)-1]
+			if got := settlementDetail(last, "누적 구매"); got != lookupFailed || len(cp.saved) != 0 {
+				t.Errorf("reported %q, saved %v, want lookup failure and no write", got, cp.saved)
+			}
+		})
+	}
+}
+
+func TestForcedRescanSkipsUnchangedVersionedCheckpoint(t *testing.T) {
+	// Load returns the schema version, but the aggregator leaves it to Save.
+	prev := &checkpoint.Checkpoint{Version: 1, Start: "2020-01-01", Through: "2026-08-31", Purchase: 5000}
+	cp := installCheckpoint(t, prev)
+	f := newFake()
+	f.aggNext = &checkpoint.Checkpoint{Start: prev.Start, Through: prev.Through, Purchase: prev.Purchase}
+	if _, ok := aggregateLedger(f, firstMonday); !ok || len(cp.saved) != 0 {
+		t.Errorf("ok=%t saved=%v, want no rewrite of identical totals", ok, cp.saved)
+	}
+}
+
+func TestForcedRescanRecoversFromShortRead(t *testing.T) {
+	prev := &checkpoint.Checkpoint{Start: "2020-01-01", Through: "2026-08-24", Purchase: 5000}
+	cp := installCheckpoint(t, prev)
+	f := newFake()
+	f.aggNext = &checkpoint.Checkpoint{Start: prev.Start, Through: "2026-08-31", Purchase: 1000}
+	f.summary.CumulativePurchase = 2000
+	f.resumed = &dhlottery.LedgerSummary{CumulativePurchase: 6000}
+	got, ok := aggregateLedger(f, firstMonday)
+	if !ok || got != *f.resumed || len(cp.saved) != 0 {
+		t.Errorf("got %+v ok=%v saved=%v, want resumed totals and stored checkpoint", got, ok, cp.saved)
+	}
+	if len(f.aggPrevs) != 2 || f.aggPrevs[0] != nil || f.aggPrevs[1] != prev {
+		t.Errorf("scans = %v, want full scan then resume", f.aggPrevs)
 	}
 }

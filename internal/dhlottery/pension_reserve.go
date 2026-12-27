@@ -259,9 +259,15 @@ func checkForDuplicates(client *httpclient.Client, ri roundInfo, deposit int) er
 		return err
 	}
 
+	// An explicit empty list clears the round. Missing or unreadable
+	// entries cannot rule out an existing reservation.
+	incomplete := data.DoubleRound == nil
 	var duplicates []string
 	for _, item := range data.DoubleRound {
-		if n, _ := strconv.Atoi(item.DoubleRound); n == ri.nextRound {
+		n, err := strconv.Atoi(item.DoubleRound)
+		if err != nil || n <= 0 {
+			incomplete = true
+		} else if n == ri.nextRound {
 			duplicates = append(duplicates, fmt.Sprintf("%s회 %s매", item.DoubleRound, item.DoubleCnt))
 		}
 	}
@@ -271,6 +277,14 @@ func checkForDuplicates(client *httpclient.Client, ri roundInfo, deposit int) er
 			Title:   titlePensionSkip,
 			Message: fmt.Sprintf("대상 회차(%d회)가 이미 예약되어 예약을 건너뜁니다.", ri.nextRound),
 			Details: []notify.KV{{Key: "중복회차", Value: strings.Join(duplicates, ", ")}},
+		}}
+	}
+	if incomplete {
+		return &reserveStop{notify.Payload{
+			Type:    notify.Error,
+			Title:   titlePensionFail,
+			Message: "연금복권 중복 예약 확인에 실패했습니다. 예약 내역을 확인해주세요.",
+			Details: []notify.KV{{Key: detailTargetRound, Value: fmt.Sprintf("%d회", ri.nextRound)}},
 		}}
 	}
 	return nil

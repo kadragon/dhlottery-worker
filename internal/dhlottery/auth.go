@@ -226,7 +226,14 @@ func login(client *httpclient.Client) error {
 			return nil
 		}
 		if strings.Contains(location, pswdExpiryMarker) {
-			return completePasswordExpiryLogin(client, location)
+			expiryURL, err := resolveURL(loginURL, location)
+			if rest, ok := strings.CutPrefix(expiryURL, "http://"); ok {
+				expiryURL = "https://" + rest
+			}
+			if err != nil || !strings.HasPrefix(expiryURL, "https://www.dhlottery.co.kr/") {
+				return dherr.NewAuth("Invalid password expiry notice URL", "AUTH_PASSWORD_EXPIRY_ERROR")
+			}
+			return completePasswordExpiryLogin(client, expiryURL)
 		}
 	}
 

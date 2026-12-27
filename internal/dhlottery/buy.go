@@ -53,6 +53,9 @@ func preparePurchase(client *httpclient.Client) (readyIP string, err error) {
 	if err := resp.JSON(&ready); err != nil {
 		return "", err
 	}
+	if strings.TrimSpace(ready.IP) == "" {
+		return "", dherr.New("Purchase ready failed: missing ready_ip", "PURCHASE_READY_FAILED")
+	}
 	return ready.IP, nil
 }
 

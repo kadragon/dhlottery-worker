@@ -266,3 +266,20 @@ func TestCheckpointResumable(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateLedgerIncompleteOrder(t *testing.T) {
+	const nullRow = "null"
+	for _, row := range []string{nullRow, `{"ltWnAmt":5000}`, `{"prchsQty":null}`, `{"prchsQty":0}`, `{"prchsQty":-1}`} {
+		t.Run(row, func(t *testing.T) {
+			page := testutil.JSON(`{"data":{"total":2,"list":[{"prchsQty":5,"ltWnAmt":0},` + row + `]}}`)
+			stub := &testutil.StubDoer{Handler: testutil.Sequence(page, incRow("null"))}
+			s, next, ok := aggregateLedgerIncremental(httpclient.NewWithDoer(stub), "20260401", aggNow(t), nil)
+			if ok || next != nil || s != (LedgerSummary{}) {
+				t.Errorf("got (%+v, %+v, %t), want no totals or checkpoint", s, next, ok)
+			}
+			if len(stub.Requests) != 1 {
+				t.Errorf("got %d requests, want only the settled window", len(stub.Requests))
+			}
+		})
+	}
+}
