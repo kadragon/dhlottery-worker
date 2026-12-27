@@ -208,3 +208,17 @@ func TestPurchaseCollectorSuccess(t *testing.T) {
 		t.Errorf("expected 1 success payload, got %+v", col.Payloads())
 	}
 }
+
+func TestPurchaseMissingReadyServer(t *testing.T) {
+	for _, body := range []string{`{}`, `{"ready_ip":null}`, `{"ready_ip":" "}`} {
+		t.Run(body, func(t *testing.T) {
+			client, stub := buyClient(testutil.JSON(body), execBuySuccess, nil, nil)
+			col := &notify.Collector{}
+			spent := purchaseLottery(client, buyNow(t), col)
+			if _, called := findRequest(stub, "execBuy"); called {
+				t.Error("submitted without a ready server")
+			}
+			assertBuyFailed(t, spent, col, "구매 중 오류가 발생했습니다: Purchase ready failed: missing ready_ip")
+		})
+	}
+}
