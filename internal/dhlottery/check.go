@@ -429,7 +429,7 @@ func (w ledgerWindow) fetchPageWithRetry(client *httpclient.Client, page int) (p
 // with willRetry set is logged as a warning (ledger_retry_attempt); every other
 // failure as an error.
 func (w ledgerWindow) fetchPage(client *httpclient.Client, page int, willRetry bool) (p ledgerPage, ok, transient bool) {
-	fail := func(transient bool, fields logger.Fields) (ledgerPage, bool, bool) {
+	logFailure := func(transient bool, fields logger.Fields) {
 		fields = w.fields(fields)
 		fields["page"] = page
 		if transient && willRetry {
@@ -439,12 +439,12 @@ func (w ledgerWindow) fetchPage(client *httpclient.Client, page int, willRetry b
 			fields[logger.FieldEvent] = "ledger_page_fetch_failed"
 			logger.Error("Ledger page fetch failed (non-fatal)", fields)
 		}
-		return ledgerPage{}, false, transient
 	}
 
 	resp, err := w.requestPage(client, page)
 	if err != nil {
-		return fail(true, logger.Fields{logger.FieldError: err.Error()})
+		logFailure(true, logger.Fields{logger.FieldError: err.Error()})
+		return ledgerPage{}, false, true
 	}
 	if resp.Status != 200 {
 		fields := logger.Fields{logger.FieldStatus: resp.Status}
@@ -456,18 +456,23 @@ func (w ledgerWindow) fetchPage(client *httpclient.Client, page int, willRetry b
 			}
 			fields["location"] = location
 		}
-		return fail(httpclient.TransientStatus(resp.Status), fields)
+		transient = httpclient.TransientStatus(resp.Status)
+		logFailure(transient, fields)
+		return ledgerPage{}, false, transient
 	}
 	var data ledgerResponse
 	if err := resp.JSON(&data); err != nil {
-		return fail(false, logger.Fields{logger.FieldError: err.Error()})
+		logFailure(false, logger.Fields{logger.FieldError: err.Error()})
+		return ledgerPage{}, false, false
 	}
 	p, ok = data.page()
 	if !ok {
-		return fail(false, logger.Fields{logger.FieldError: "response has no data.total or data.list"})
+		logFailure(false, logger.Fields{logger.FieldError: "response has no data.total or data.list"})
+		return ledgerPage{}, false, false
 	}
 	if slices.Contains(p.List, nil) {
-		return fail(false, logger.Fields{logger.FieldError: "response has a null ledger row"})
+		logFailure(false, logger.Fields{logger.FieldError: "response has a null ledger row"})
+		return ledgerPage{}, false, false
 	}
 	return p, true, false
 }

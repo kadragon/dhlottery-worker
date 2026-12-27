@@ -268,7 +268,8 @@ func TestCheckpointResumable(t *testing.T) {
 }
 
 func TestAggregateLedgerIncompleteOrder(t *testing.T) {
-	for _, row := range []string{`null`, `{"ltWnAmt":5000}`, `{"prchsQty":null}`, `{"prchsQty":0}`, `{"prchsQty":-1}`} {
+	const nullRow = "null"
+	for _, row := range []string{nullRow, `{"ltWnAmt":5000}`, `{"prchsQty":null}`, `{"prchsQty":0}`, `{"prchsQty":-1}`} {
 		t.Run(row, func(t *testing.T) {
 			page := testutil.JSON(`{"data":{"total":2,"list":[{"prchsQty":5,"ltWnAmt":0},` + row + `]}}`)
 			stub := &testutil.StubDoer{Handler: testutil.Sequence(page, incRow("null"))}
