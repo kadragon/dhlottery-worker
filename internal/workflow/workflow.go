@@ -120,6 +120,13 @@ const forcedRescanLastDay = "07"
 // saveCheckpoint and never affects the settlement (Golden Rule #2).
 func aggregateLedger(client Client, now time.Time) (dhlottery.LedgerSummary, bool) {
 	prev := loadCheckpoint()
+	// Only a usable checkpoint can seed a fallback or veto a fresh scan.
+	if prev != nil && !dhlottery.CheckpointResumable(prev, now) {
+		logger.Warn("Ledger checkpoint invalid; falling back to full scan", logger.Fields{
+			logger.FieldEvent: "checkpoint_invalid", "start": prev.Start, "through": prev.Through,
+		})
+		prev = nil
+	}
 	var summary dhlottery.LedgerSummary
 	var next *checkpoint.Checkpoint
 	var ok bool

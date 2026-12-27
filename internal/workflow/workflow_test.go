@@ -497,6 +497,7 @@ func TestRunWorkflowForcedRescan(t *testing.T) {
 }
 
 func TestRunWorkflowForcedRescanFallsBackToResume(t *testing.T) {
+	t.Setenv("LEDGER_START_DATE", "20200101")
 	installSend(t, true)
 	prev := &checkpoint.Checkpoint{Start: "2020-01-01", Through: "2026-08-31", Purchase: 2000}
 	installCheckpoint(t, prev)
@@ -515,6 +516,7 @@ func TestRunWorkflowForcedRescanFallsBackToResume(t *testing.T) {
 }
 
 func TestRunWorkflowCheckpointNotSavedWhenTotalsShrink(t *testing.T) {
+	t.Setenv("LEDGER_START_DATE", "20200101")
 	prev := &checkpoint.Checkpoint{Start: "2020-01-01", Through: "2026-08-31", Purchase: 2000, Winning: 500}
 	cases := map[string]struct {
 		next   *checkpoint.Checkpoint
@@ -555,5 +557,26 @@ func TestRunWorkflowCheckpointNotSavedWhenTotalsShrink(t *testing.T) {
 				t.Errorf("entries = %v, want %v", got, want)
 			}
 		})
+	}
+}
+
+func TestInvalidCheckpointCannotBlockReplacement(t *testing.T) {
+	t.Setenv("LEDGER_START_DATE", "20200101")
+	prev := &checkpoint.Checkpoint{Start: "2020-01-01", Through: "invalid", Purchase: 9000}
+	cp := installCheckpoint(t, prev)
+	f := newFake()
+	f.aggNext = &checkpoint.Checkpoint{Start: prev.Start, Through: "2026-09-07", Purchase: 5000}
+	if _, ok := aggregateLedger(f, midMonth); !ok || len(cp.saved) != 1 || cp.saved[0] != *f.aggNext {
+		t.Errorf("ok=%t saved=%v, want replacement after full scan", ok, cp.saved)
+	}
+}
+
+func TestForcedRescanDoesNotRetryInvalidCheckpoint(t *testing.T) {
+	t.Setenv("LEDGER_START_DATE", "20200101")
+	installCheckpoint(t, &checkpoint.Checkpoint{Start: "2021-01-01", Through: "2026-08-24"})
+	f := newFake()
+	f.failFullScan = true
+	if _, ok := aggregateLedger(f, firstMonday); ok || f.aggregate != 1 {
+		t.Errorf("ok=%t scans=%d, want a single failed scan", ok, f.aggregate)
 	}
 }
