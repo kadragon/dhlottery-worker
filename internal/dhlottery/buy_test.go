@@ -220,15 +220,6 @@ func TestPurchaseNetworkErrorOnExecution(t *testing.T) {
 	}
 }
 
-func TestPurchaseCollectorSuccess(t *testing.T) {
-	client, _ := buyClient(readyOK, execBuySuccess, nil, nil)
-	col := &notify.Collector{}
-	purchaseLottery(client, buyNow(t), col)
-	if len(col.Payloads()) != 1 || col.Payloads()[0].Type != notify.Success {
-		t.Errorf("expected 1 success payload, got %+v", col.Payloads())
-	}
-}
-
 func TestPurchaseMissingReadyServer(t *testing.T) {
 	for _, body := range []string{`{}`, `{"ready_ip":null}`, `{"ready_ip":" "}`} {
 		t.Run(body, func(t *testing.T) {

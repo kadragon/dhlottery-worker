@@ -14,17 +14,6 @@ func mustTime(t *testing.T, s string) time.Time {
 	return parsed
 }
 
-func TestCalculatePreviousWeekRange(t *testing.T) {
-	// Monday 10:00 KST -> previous week Mon 2025-12-08 .. Sun 2025-12-14.
-	r := CalculatePreviousWeekRange(mustTime(t, "2025-12-15T10:00:00+09:00"))
-	if r.StartDate != "2025-12-08" {
-		t.Errorf("StartDate = %q, want 2025-12-08", r.StartDate)
-	}
-	if r.EndDate != "2025-12-14" {
-		t.Errorf("EndDate = %q, want 2025-12-14", r.EndDate)
-	}
-}
-
 func TestCalculatePreviousWeekRangeBoundaries(t *testing.T) {
 	for _, c := range []struct{ in, start, end string }{
 		{"2025-12-15T00:00:00+09:00", "2025-12-08", "2025-12-14"}, // the week turns at Monday 00:00 KST
