@@ -301,3 +301,32 @@ func TestUnconfirmedDelivery(t *testing.T) {
 		})
 	}
 }
+
+func TestTelegramRateLimitWait(t *testing.T) {
+	for name, limited := range map[string]testutil.StubResponse{
+		"body":   {Status: 429, Body: `{"ok":false,"parameters":{"retry_after":5}}`},
+		"header": {Status: 429, Header: http.Header{"Retry-After": {"5"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var elapsed time.Duration
+			stub := installDoer(t, func(_ int, _ testutil.RecordedRequest) (testutil.StubResponse, error) {
+				if elapsed < 5*time.Second {
+					return limited, nil
+				}
+				return okResp(), nil
+			})
+			sleepFn = func(d time.Duration) { elapsed += d }
+			if !SendCombinedNotification([]Payload{{Title: "T"}}) || elapsed != 5*time.Second || len(stub.Requests) != 2 {
+				t.Errorf("waited %v over %d calls, want one retry after 5s", elapsed, len(stub.Requests))
+			}
+		})
+	}
+}
+
+func TestTelegramLongRateLimit(t *testing.T) {
+	stub := installDoer(t, testutil.Sequence(testutil.StubResponse{Status: 429, Body: `{"ok":false,"parameters":{"retry_after":3600}}`}))
+	sleepFn = func(time.Duration) { t.Error("unexpected wait") }
+	if SendCombinedNotification([]Payload{{Title: "T"}}) || len(stub.Requests) != 1 {
+		t.Error("long rate limit should go directly to the undelivered fallback")
+	}
+}
