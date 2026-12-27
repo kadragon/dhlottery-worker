@@ -32,6 +32,8 @@ type fakeClient struct {
 	aggPrevs     []*checkpoint.Checkpoint
 	aggNext      *checkpoint.Checkpoint
 	failFullScan bool // fail only calls with prev == nil
+	failResume   bool
+	resumed      *dhlottery.LedgerSummary
 
 	login, checkDeposit, reserve, buy, checkWinning, aggregate int
 }
@@ -77,6 +79,12 @@ func (f *fakeClient) AggregateLedgerIncremental(_ time.Time, prev *checkpoint.Ch
 	f.aggPrevs = append(f.aggPrevs, prev)
 	if prev == nil && f.failFullScan {
 		return dhlottery.LedgerSummary{}, nil, false
+	}
+	if prev != nil && f.failResume {
+		return dhlottery.LedgerSummary{}, nil, false
+	}
+	if prev != nil && f.resumed != nil {
+		return *f.resumed, prev, true
 	}
 	return f.summary, f.aggNext, f.summaryOK
 }
@@ -593,6 +601,7 @@ func TestForcedRescanDoesNotReportShrinkingTotals(t *testing.T) {
 			cp := installCheckpoint(t, prev)
 			f := newFake()
 			f.aggNext = next
+			f.failResume = true
 			// Recent orders can hide a short settled range in the overall total.
 			f.summary.CumulativePurchase = 10000
 			RunWorkflow(firstMonday, f)
@@ -612,5 +621,21 @@ func TestForcedRescanSkipsUnchangedVersionedCheckpoint(t *testing.T) {
 	f.aggNext = &checkpoint.Checkpoint{Start: prev.Start, Through: prev.Through, Purchase: prev.Purchase}
 	if _, ok := aggregateLedger(f, firstMonday); !ok || len(cp.saved) != 0 {
 		t.Errorf("ok=%t saved=%v, want no rewrite of identical totals", ok, cp.saved)
+	}
+}
+
+func TestForcedRescanRecoversFromShortRead(t *testing.T) {
+	prev := &checkpoint.Checkpoint{Start: "2020-01-01", Through: "2026-08-24", Purchase: 5000}
+	cp := installCheckpoint(t, prev)
+	f := newFake()
+	f.aggNext = &checkpoint.Checkpoint{Start: prev.Start, Through: "2026-08-31", Purchase: 1000}
+	f.summary.CumulativePurchase = 2000
+	f.resumed = &dhlottery.LedgerSummary{CumulativePurchase: 6000}
+	got, ok := aggregateLedger(f, firstMonday)
+	if !ok || got != *f.resumed || len(cp.saved) != 0 {
+		t.Errorf("got %+v ok=%v saved=%v, want resumed totals and stored checkpoint", got, ok, cp.saved)
+	}
+	if len(f.aggPrevs) != 2 || f.aggPrevs[0] != nil || f.aggPrevs[1] != prev {
+		t.Errorf("scans = %v, want full scan then resume", f.aggPrevs)
 	}
 }

@@ -136,9 +136,10 @@ func aggregateLedger(client Client, now time.Time) (dhlottery.LedgerSummary, boo
 		})
 		summary, next, ok = client.AggregateLedgerIncremental(now, nil)
 		if ok && shrinks(prev, next) {
-			// The same short read that rules out a save also invalidates the
-			// lifetime totals in this run's notification.
-			return dhlottery.LedgerSummary{}, false
+			// Recover the notification from the last settled range. Keep
+			// that checkpoint intact until a consistent scan can replace it.
+			summary, _, ok = client.AggregateLedgerIncremental(now, prev)
+			return summary, ok
 		}
 		if !ok && prev != nil {
 			summary, next, ok = client.AggregateLedgerIncremental(now, prev)
