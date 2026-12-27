@@ -135,13 +135,18 @@ func aggregateLedger(client Client, now time.Time) (dhlottery.LedgerSummary, boo
 			logger.FieldEvent: "checkpoint_forced_rescan",
 		})
 		summary, next, ok = client.AggregateLedgerIncremental(now, nil)
+		if ok && shrinks(prev, next) {
+			// The same short read that rules out a save also invalidates the
+			// lifetime totals in this run's notification.
+			return dhlottery.LedgerSummary{}, false
+		}
 		if !ok && prev != nil {
 			summary, next, ok = client.AggregateLedgerIncremental(now, prev)
 		}
 	} else {
 		summary, next, ok = client.AggregateLedgerIncremental(now, prev)
 	}
-	if ok && next != nil && (prev == nil || *next != *prev) && !shrinks(prev, next) {
+	if ok && next != nil && (prev == nil || *next != *prev) {
 		saveCheckpoint(*next)
 	}
 	return summary, ok
@@ -153,8 +158,17 @@ func aggregateLedger(client Client, now time.Time) (dhlottery.LedgerSummary, boo
 // would freeze the undercount in, so the stored checkpoint is kept instead.
 // Run logs are public, so the entry names the totals that fell, never an amount.
 func shrinks(prev, next *checkpoint.Checkpoint) bool {
-	if prev == nil || prev.Start != next.Start {
+	if prev == nil {
 		return false
+	}
+	if next == nil {
+		// A successful full scan without settled orders has zero settled totals.
+		next = &checkpoint.Checkpoint{}
+	} else if prev.Start != next.Start {
+		start, err := datekst.ParseYmd(prev.Start)
+		if err != nil || start != next.Start {
+			return false
+		}
 	}
 	var shrank []string
 	if next.Purchase < prev.Purchase {

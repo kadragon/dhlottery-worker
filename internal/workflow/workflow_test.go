@@ -580,3 +580,30 @@ func TestForcedRescanDoesNotRetryInvalidCheckpoint(t *testing.T) {
 		t.Errorf("ok=%t scans=%d, want a single failed scan", ok, f.aggregate)
 	}
 }
+
+func TestForcedRescanDoesNotReportShrinkingTotals(t *testing.T) {
+	t.Setenv("LEDGER_START_DATE", "20200101")
+	for name, next := range map[string]*checkpoint.Checkpoint{
+		"short":         {Start: "2020-01-01", Through: "2026-08-31", Purchase: 1000},
+		"empty":         nil,
+		"compact start": {Start: "2020-01-01", Through: "2026-08-31", Purchase: 1000},
+	} {
+		t.Run(name, func(t *testing.T) {
+			send := installSend(t, true)
+			prev := &checkpoint.Checkpoint{Start: "2020-01-01", Through: "2026-08-24", Purchase: 2000}
+			if name == "compact start" {
+				prev.Start = "20200101"
+			}
+			cp := installCheckpoint(t, prev)
+			f := newFake()
+			f.aggNext = next
+			// Recent orders can hide a short settled range in the overall total.
+			f.summary.CumulativePurchase = 10000
+			RunWorkflow(firstMonday, f)
+			last := send.payloads[len(send.payloads)-1]
+			if got := settlementDetail(last, "누적 구매"); got != lookupFailed || len(cp.saved) != 0 {
+				t.Errorf("reported %q, saved %v, want lookup failure and no write", got, cp.saved)
+			}
+		})
+	}
+}
