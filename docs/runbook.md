@@ -61,7 +61,7 @@ Note: there is no built-in `.env` loader. Export the variables in your shell
 | Code | Meaning |
 |------|---------|
 | `0` | Workflow ran; notification sent (or nothing to notify) |
-| `2` | Workflow ran but the Telegram notification failed after retries; the message is in the gist's `undelivered-notification.md` when `GIST_*` is set |
+| `2` | Workflow ran but Telegram delivery was not confirmed. With both gist settings, the worker attempts to save `undelivered-notification.md`. |
 | `1` | Fatal error before the workflow could complete (e.g. missing env) |
 
 ## Common Failures
@@ -70,7 +70,7 @@ Note: there is no built-in `.env` loader. Export the variables in your shell
 |---------|-------------|-----|
 | Auth failure | Password changed or site maintenance | Update `PASSWORD` secret |
 | Purchase fails | Insufficient balance or site down | Check deposit, retry next week |
-| Telegram fails | Invalid token or chat ID | Verify secrets; read the lost message from the gist's `undelivered-notification.md` (its header names the run and KST time; the file is kept after later successes) |
+| Telegram delivery unconfirmed | A 2xx response lacks `ok: true`, a request fails, or Telegram rejects the message | Check the chat and purchase history before rerunning. The worker does not resend an ambiguous 2xx. Check for `undelivered_saved` and match the gist file's run and KST time, since a previous copy can remain. Verify the bot and chat settings for repeated rejections. |
 | 누적 결산 slow / `checkpoint_load_failed` or `checkpoint_disabled` in logs | Gist unset, token expired, or wrong `GIST_ID` | Verify `GIST_TOKEN` (gist scope) / `GIST_ID`; the run still falls back to a full scan |
 | Wrong 누적 totals after changing `LEDGER_START_DATE` | — (checkpoint auto-invalidates on start mismatch) | None; to force a rescan, set the gist's `ledger-checkpoint.json` content to `{}` |
 | realtest step 6 `❌ checkpoint load failed` / `not resumable` | Token expired, wrong `GIST_ID`, or checkpoint `start` ≠ `LEDGER_START_DATE` | Fix the secret; a start mismatch clears itself on the next weekly run |

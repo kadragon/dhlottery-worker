@@ -116,8 +116,7 @@ func telegramRetryAfter(resp *http.Response) int64 {
 }
 
 // sendTelegramMessage posts text to the Telegram API, retrying transient
-// failures. Returns true on success, false after exhausting retries or on a
-// permanent error.
+// failures. Only an affirmative 2xx response confirms delivery.
 func sendTelegramMessage(text string) bool {
 	maxAttempts := len(retryDelays) + 1
 	sent := false
@@ -192,8 +191,8 @@ func sendTelegramMessage(text string) bool {
 }
 
 // SendCombinedNotification formats multiple payloads as a single Telegram
-// message separated by "---". Returns false if the send fails after all
-// retries; true if sent or empty.
+// message separated by "---". Returns true on confirmed delivery or when
+// there is nothing to send.
 func SendCombinedNotification(payloads []Payload) bool {
 	if len(payloads) == 0 {
 		return true
