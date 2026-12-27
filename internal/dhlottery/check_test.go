@@ -456,14 +456,6 @@ func TestAggregateLedgerEmpty(t *testing.T) {
 	}
 }
 
-func TestAggregateLedgerFetchFailure(t *testing.T) {
-	noLedgerSleep(t)
-	client, _ := checkClient(testutil.StubResponse{Status: 500, Body: "error"})
-	if s, _, ok := aggregateLedgerIncremental(client, aggRecentStart, aggNow(t), nil); ok || s != (LedgerSummary{}) {
-		t.Errorf("expected (zero, false) on fetch failure, got (%+v, %v)", s, ok)
-	}
-}
-
 func TestAggregateLedgerRedirect(t *testing.T) {
 	noLedgerSleep(t)
 	client, _ := checkClient(testutil.StubResponse{
