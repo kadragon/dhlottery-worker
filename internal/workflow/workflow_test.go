@@ -376,6 +376,7 @@ type checkpointCapture struct {
 
 func installCheckpoint(t *testing.T, prev *checkpoint.Checkpoint) *checkpointCapture {
 	t.Helper()
+	t.Setenv("LEDGER_START_DATE", "20200101")
 	cap := &checkpointCapture{}
 	origLoad, origSave := loadCheckpoint, saveCheckpoint
 	loadCheckpoint = func() *checkpoint.Checkpoint { return prev }
@@ -497,7 +498,6 @@ func TestRunWorkflowForcedRescan(t *testing.T) {
 }
 
 func TestRunWorkflowForcedRescanFallsBackToResume(t *testing.T) {
-	t.Setenv("LEDGER_START_DATE", "20200101")
 	installSend(t, true)
 	prev := &checkpoint.Checkpoint{Start: "2020-01-01", Through: "2026-08-31", Purchase: 2000}
 	installCheckpoint(t, prev)
@@ -516,7 +516,6 @@ func TestRunWorkflowForcedRescanFallsBackToResume(t *testing.T) {
 }
 
 func TestRunWorkflowCheckpointNotSavedWhenTotalsShrink(t *testing.T) {
-	t.Setenv("LEDGER_START_DATE", "20200101")
 	prev := &checkpoint.Checkpoint{Start: "2020-01-01", Through: "2026-08-31", Purchase: 2000, Winning: 500}
 	cases := map[string]struct {
 		next   *checkpoint.Checkpoint
@@ -561,7 +560,6 @@ func TestRunWorkflowCheckpointNotSavedWhenTotalsShrink(t *testing.T) {
 }
 
 func TestInvalidCheckpointCannotBlockReplacement(t *testing.T) {
-	t.Setenv("LEDGER_START_DATE", "20200101")
 	prev := &checkpoint.Checkpoint{Start: "2020-01-01", Through: "invalid", Purchase: 9000}
 	cp := installCheckpoint(t, prev)
 	f := newFake()
@@ -572,7 +570,6 @@ func TestInvalidCheckpointCannotBlockReplacement(t *testing.T) {
 }
 
 func TestForcedRescanDoesNotRetryInvalidCheckpoint(t *testing.T) {
-	t.Setenv("LEDGER_START_DATE", "20200101")
 	installCheckpoint(t, &checkpoint.Checkpoint{Start: "2021-01-01", Through: "2026-08-24"})
 	f := newFake()
 	f.failFullScan = true
@@ -582,7 +579,6 @@ func TestForcedRescanDoesNotRetryInvalidCheckpoint(t *testing.T) {
 }
 
 func TestForcedRescanDoesNotReportShrinkingTotals(t *testing.T) {
-	t.Setenv("LEDGER_START_DATE", "20200101")
 	for name, next := range map[string]*checkpoint.Checkpoint{
 		"short":         {Start: "2020-01-01", Through: "2026-08-31", Purchase: 1000},
 		"empty":         nil,
@@ -609,7 +605,6 @@ func TestForcedRescanDoesNotReportShrinkingTotals(t *testing.T) {
 }
 
 func TestForcedRescanSkipsUnchangedVersionedCheckpoint(t *testing.T) {
-	t.Setenv("LEDGER_START_DATE", "20200101")
 	// Load returns the schema version, but the aggregator leaves it to Save.
 	prev := &checkpoint.Checkpoint{Version: 1, Start: "2020-01-01", Through: "2026-08-31", Purchase: 5000}
 	cp := installCheckpoint(t, prev)
