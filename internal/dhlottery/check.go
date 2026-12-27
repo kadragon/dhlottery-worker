@@ -2,6 +2,7 @@ package dhlottery
 
 import (
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -53,8 +54,8 @@ func (w ledgerWindow) requestPage(client *httpclient.Client, page int) (*httpcli
 // missing one (nil) from an empty ledger.
 type ledgerResponse struct {
 	Data struct {
-		Total *int        `json:"total"`
-		List  []ledgerRow `json:"list"`
+		Total *int         `json:"total"`
+		List  []*ledgerRow `json:"list"`
 	} `json:"data"`
 }
 
@@ -69,7 +70,7 @@ func (r ledgerResponse) page() (ledgerPage, bool) {
 // ledgerPage is one page of a window. Total counts the rows of the whole window.
 type ledgerPage struct {
 	Total int
-	List  []ledgerRow
+	List  []*ledgerRow
 }
 
 // ledgerRow is one purchase/winning record. A null ltWnAmt or wnRnk reads as 0.
@@ -91,7 +92,7 @@ func (r ledgerRow) prize() int {
 
 // extractWins returns wins drawn in [start, end]. A prize without a valid
 // draw date cannot be assigned to a week, so discard the partial result.
-func extractWins(rows []ledgerRow, start, end string) ([]WinningResult, bool) {
+func extractWins(rows []*ledgerRow, start, end string) ([]WinningResult, bool) {
 	var wins []WinningResult
 	for _, row := range rows {
 		prize := row.prize()
@@ -306,6 +307,12 @@ func sumRange(client *httpclient.Client, start, end string) (purchase, winning i
 			return 0, 0, false
 		}
 		for _, row := range rows {
+			if row.PrchsQty <= 0 {
+				logger.Error("Ledger order has no valid purchase quantity", logger.Fields{
+					logger.FieldEvent: "ledger_invalid_quantity", "srchStrDt": compactYmd(winStart), "srchEndDt": compactYmd(winEnd),
+				})
+				return 0, 0, false
+			}
 			purchase += row.PrchsQty * constants.CostPerGame
 			winning += row.prize()
 		}
@@ -331,7 +338,7 @@ func sumRange(client *httpclient.Client, start, end string) (purchase, winning i
 // retry), the ledgerMaxPages backstop ran out before data.total rows were read,
 // or data.total contradicts the rows (a negative total on any page, a
 // zero total once rows were read, or an empty page before total rows arrived). A partial read is never returned as complete.
-func fetchLedgerRows(client *httpclient.Client, start, end string, perPage int) (all []ledgerRow, ok bool) {
+func fetchLedgerRows(client *httpclient.Client, start, end string, perPage int) (all []*ledgerRow, ok bool) {
 	w := ledgerWindow{strDt: compactYmd(start), endDt: compactYmd(end), perPage: perPage}
 	var total int
 	for page := 1; page <= ledgerMaxPages; page++ {
@@ -458,6 +465,9 @@ func (w ledgerWindow) fetchPage(client *httpclient.Client, page int, willRetry b
 	p, ok = data.page()
 	if !ok {
 		return fail(false, logger.Fields{logger.FieldError: "response has no data.total or data.list"})
+	}
+	if slices.Contains(p.List, nil) {
+		return fail(false, logger.Fields{logger.FieldError: "response has a null ledger row"})
 	}
 	return p, true, false
 }

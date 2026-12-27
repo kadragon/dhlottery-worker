@@ -73,7 +73,7 @@ func TestExtractWinsEmpty(t *testing.T) {
 		t.Errorf("extractWins(nil) = %+v", got)
 	}
 	// Only lost / undrawn rows -> no wins.
-	var rows []ledgerRow
+	var rows []*ledgerRow
 	if err := json.Unmarshal([]byte(`[{"ltEpsd":100,"ltWnAmt":0},{"ltEpsd":101,"ltWnAmt":null}]`), &rows); err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestExtractWinsEmpty(t *testing.T) {
 
 // A winning row without a rank is still a win, with rank 0.
 func TestExtractWinsWithoutRank(t *testing.T) {
-	var rows []ledgerRow
+	var rows []*ledgerRow
 	if err := json.Unmarshal([]byte(`[{"ltEpsd":100,"ltWnAmt":5000,"wnRnk":null,"epsdRflDt":"2026-05-16"}]`), &rows); err != nil {
 		t.Fatal(err)
 	}
@@ -226,6 +226,7 @@ func TestCheckWinningFailures(t *testing.T) {
 		"null data":              {[]testutil.StubResponse{testutil.JSON(`{"data":null}`)}, 1},
 		"empty data":             {[]testutil.StubResponse{testutil.JSON(`{"data":{}}`)}, 1},
 		"no list":                {[]testutil.StubResponse{testutil.JSON(`{"data":{"total":0}}`)}, 1},
+		"null row":               {[]testutil.StubResponse{testutil.JSON(`{"data":{"total":2,"list":[{"epsdRflDt":"2025-12-10","ltWnAmt":5000},null]}}`)}, 1},
 		"null list":              {[]testutil.StubResponse{testutil.JSON(`{"data":{"total":0,"list":null}}`)}, 1},
 		"no total":               {[]testutil.StubResponse{testutil.JSON(`{"data":{"list":[]}}`)}, 1},
 		"no total with rows":     {[]testutil.StubResponse{testutil.JSON(`{"data":{"list":[{"epsdRflDt":"2025-12-10","ltWnAmt":5000}]}}`)}, 1},
