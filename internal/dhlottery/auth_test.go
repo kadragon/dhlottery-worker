@@ -344,7 +344,13 @@ func TestLoginStepFailures(t *testing.T) {
 }
 
 func TestLoginExpiryRedirectURL(t *testing.T) {
-	for _, location := range []string{"/mbrsrvc/ExpryPswdNoti", "http://www.dhlottery.co.kr/mbrsrvc/ExpryPswdNoti"} {
+	for _, location := range []string{
+		"/mbrsrvc/ExpryPswdNoti",
+		"http://www.dhlottery.co.kr/mbrsrvc/ExpryPswdNoti",
+		"http://www.dhlottery.co.kr:80/mbrsrvc/ExpryPswdNoti",
+		"https://www.dhlottery.co.kr:443/mbrsrvc/ExpryPswdNoti",
+		"https://WWW.DHLOTTERY.CO.KR/mbrsrvc/ExpryPswdNoti",
+	} {
 		t.Run(location, func(t *testing.T) {
 			redirect := pswdExpiryRedirectResp()
 			redirect.Header.Set("Location", location)
@@ -367,5 +373,14 @@ func TestLoginExpiryRedirectURL(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestLoginExpiryRejectsNonDefaultPort(t *testing.T) {
+	redirect := pswdExpiryRedirectResp()
+	redirect.Header.Set("Location", "https://www.dhlottery.co.kr:8443/mbrsrvc/ExpryPswdNoti")
+	client, stub := authClient(t, testutil.Sequence(sessionResp(), rsaResp(), redirect))
+	if err := login(client); dherr.Code(err) != "AUTH_PASSWORD_EXPIRY_ERROR" || len(stub.Requests) != 3 {
+		t.Fatalf("expected login to stop before the notice, got %v after %d requests", err, len(stub.Requests))
 	}
 }

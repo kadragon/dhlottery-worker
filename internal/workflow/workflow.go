@@ -51,9 +51,8 @@ func workflowError(err error) notify.Payload {
 }
 
 // RunWorkflow runs the full pipeline once and returns the result of the single
-// final Telegram delivery (false only if it fails after all retries). An
-// undelivered message is kept in the secret gist; the result stays false so
-// the run still fails and GitHub's failure mail flags it.
+// final Telegram delivery. If delivery is unconfirmed, try to save the
+// message in the secret gist and return false so GitHub flags the run.
 func RunWorkflow(now time.Time, client Client) bool {
 	collector := client.Collector()
 

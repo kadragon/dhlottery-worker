@@ -402,7 +402,7 @@ func TestAggregateLedgerChunksContiguous(t *testing.T) {
 	client := httpclient.NewWithDoer(stub)
 
 	const start = "2025-12-01" // > ledgerWindowDays before now → multiple windows
-	purchase, _, ok := sumRange(client, start, "2026-06-08")
+	purchase, _, ok := sumRange(client, start, "2026-06-08", 0, 0)
 	if !ok {
 		t.Fatal("expected ok=true")
 	}
@@ -539,7 +539,7 @@ func TestAggregateLedgerWindowSizeBoundary(t *testing.T) {
 	} {
 		stub := &testutil.StubDoer{Handler: testutil.Sequence(testutil.StubResponse{Status: 200, Body: body})}
 		client := httpclient.NewWithDoer(stub)
-		if _, _, ok := sumRange(client, tc.start, "2026-06-08"); !ok {
+		if _, _, ok := sumRange(client, tc.start, "2026-06-08", 0, 0); !ok {
 			t.Fatalf("%s: ok=false", tc.name)
 		}
 		if len(stub.Requests) != tc.wantReqs {

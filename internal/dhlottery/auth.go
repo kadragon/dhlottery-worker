@@ -79,7 +79,7 @@ func fetchWithRedirects(client *httpclient.Client, rawURL string, opts httpclien
 			if err != nil {
 				return nil, dherr.NewAuth(fmt.Sprintf("%s invalid redirect Location: %s", context, location), errorCode)
 			}
-			currentURL = next
+			currentURL = next.String()
 			logger.Debug(context+" redirect", logger.Fields{
 				logger.FieldModule: authModule, logger.FieldStatus: resp.Status, "location": currentURL,
 			})
@@ -90,16 +90,28 @@ func fetchWithRedirects(client *httpclient.Client, rawURL string, opts httpclien
 	return nil, dherr.NewAuth(fmt.Sprintf("%s exceeded maximum redirects (%d)", context, maxRedirects), errorCode)
 }
 
-func resolveURL(base, location string) (string, error) {
+func resolveURL(base, location string) (*url.URL, error) {
 	b, err := url.Parse(base)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	ref, err := url.Parse(location)
-	if err != nil {
-		return "", err
+	return b.Parse(location)
+}
+
+// expiryNoticeURL accepts the site's default ports and uses the canonical
+// HTTPS URL for both the notice request and subsequent referers.
+func expiryNoticeURL(location string) (string, error) {
+	const host = "www.dhlottery.co.kr"
+	u, err := resolveURL(loginURL, location)
+	if err == nil && u.User == nil && strings.EqualFold(u.Hostname(), host) {
+		port := u.Port()
+		if (u.Scheme == "https" && (port == "" || port == "443")) ||
+			(u.Scheme == "http" && (port == "" || port == "80")) {
+			u.Scheme, u.Host = "https", host
+			return u.String(), nil
+		}
 	}
-	return b.ResolveReference(ref).String(), nil
+	return "", dherr.NewAuth("Invalid password expiry notice URL", "AUTH_PASSWORD_EXPIRY_ERROR")
 }
 
 // rsaEncrypt encrypts text with RSA PKCS#1 v1.5 and returns hex, matching the
@@ -226,12 +238,9 @@ func login(client *httpclient.Client) error {
 			return nil
 		}
 		if strings.Contains(location, pswdExpiryMarker) {
-			expiryURL, err := resolveURL(loginURL, location)
-			if rest, ok := strings.CutPrefix(expiryURL, "http://"); ok {
-				expiryURL = "https://" + rest
-			}
-			if err != nil || !strings.HasPrefix(expiryURL, "https://www.dhlottery.co.kr/") {
-				return dherr.NewAuth("Invalid password expiry notice URL", "AUTH_PASSWORD_EXPIRY_ERROR")
+			expiryURL, err := expiryNoticeURL(location)
+			if err != nil {
+				return err
 			}
 			return completePasswordExpiryLogin(client, expiryURL)
 		}
