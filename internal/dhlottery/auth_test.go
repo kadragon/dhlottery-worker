@@ -342,3 +342,26 @@ func TestLoginStepFailures(t *testing.T) {
 		})
 	}
 }
+
+func TestLoginRelativeExpiryRedirect(t *testing.T) {
+	redirect := pswdExpiryRedirectResp()
+	redirect.Header.Set("Location", "/mbrsrvc/ExpryPswdNoti")
+	client, stub := authClient(t, testutil.Sequence(
+		sessionResp(), rsaResp(), redirect,
+		testutil.StubResponse{Status: 200},
+		testutil.JSON(`{"data":{"resultCnt":1}}`),
+		testutil.StubResponse{Status: 200, Header: http.Header{"Set-Cookie": {"userId=test"}}},
+	))
+	if err := login(client); err != nil {
+		t.Fatal(err)
+	}
+	want := pswdExpiryRedirectResp().Header.Get("Location")
+	if len(stub.Requests) != 6 || stub.Requests[3].URL != want {
+		t.Fatalf("expected an absolute notice request to %s", want)
+	}
+	for _, req := range stub.Requests[4:] {
+		if got := req.Header.Get("Referer"); got != want {
+			t.Errorf("Referer = %q, want %q", got, want)
+		}
+	}
+}
