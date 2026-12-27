@@ -1,6 +1,7 @@
 package dhlottery
 
 import (
+	"math"
 	"net/url"
 	"slices"
 	"strconv"
@@ -203,17 +204,16 @@ func aggregateLedgerIncremental(client *httpclient.Client, startDate string, now
 	}
 
 	if from <= settled {
-		p, w, ok := sumRange(client, from, settled)
+		before := purchase
+		purchase, winning, ok = sumRange(client, from, settled, purchase, winning)
 		if !ok {
 			return LedgerSummary{}, nil, false
 		}
-		purchase += p
-		winning += w
 		// An empty settled delta (no purchases, or a silently empty response)
 		// does not advance the checkpoint: the span is re-queried next run, so
 		// a bad read is never frozen in. Changing how rows are summed here or in
 		// sumRange invalidates stored totals: bump checkpoint.schemaVersion.
-		if p > 0 {
+		if purchase > before {
 			next = &checkpoint.Checkpoint{
 				Start:    start,
 				Through:  settled,
@@ -224,11 +224,11 @@ func aggregateLedgerIncremental(client *httpclient.Client, startDate string, now
 		from = datekst.AddDaysToYmd(settled, 1)
 	}
 
-	p, w, ok := sumRange(client, from, today)
+	purchase, winning, ok = sumRange(client, from, today, purchase, winning)
 	if !ok {
 		return LedgerSummary{}, nil, false
 	}
-	return LedgerSummary{CumulativePurchase: purchase + p, CumulativeWinning: winning + w}, next, true
+	return LedgerSummary{CumulativePurchase: purchase, CumulativeWinning: winning}, next, true
 }
 
 // ledgerCutoffs returns today and the settled cutoff (today −
@@ -285,11 +285,12 @@ func resumableThrough(cp *checkpoint.Checkpoint, start, settled string) (through
 	return through, true
 }
 
-// sumRange sums purchase and winning over [start, end] (YYYY-MM-DD, start ≤ end).
+// sumRange adds orders in [start, end] to the running totals. Include the
+// starting balance in every overflow check, even for the unsettled tail.
 // The span is walked in ledgerWindowDays windows, newest first (the API caps a
 // single query's date range), each window paged via data.total. Returns
 // ok=false if any window fails.
-func sumRange(client *httpclient.Client, start, end string) (purchase, winning int, ok bool) {
+func sumRange(client *httpclient.Client, start, end string, purchase, winning int) (int, int, bool) {
 	const (
 		maxWindows = 400 // backstop (~98 years) against a pathological loop
 		perPage    = 100
@@ -313,8 +314,15 @@ func sumRange(client *httpclient.Client, start, end string) (purchase, winning i
 				})
 				return 0, 0, false
 			}
+			prize := row.prize()
+			if row.PrchsQty > (math.MaxInt-purchase)/constants.CostPerGame || prize > math.MaxInt-winning {
+				logger.Error("Ledger total exceeds integer range", logger.Fields{
+					logger.FieldEvent: "ledger_total_overflow", "srchStrDt": compactYmd(winStart), "srchEndDt": compactYmd(winEnd),
+				})
+				return 0, 0, false
+			}
 			purchase += row.PrchsQty * constants.CostPerGame
-			winning += row.prize()
+			winning += prize
 		}
 
 		if winStart <= start {

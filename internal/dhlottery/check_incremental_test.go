@@ -1,6 +1,7 @@
 package dhlottery
 
 import (
+	"math"
 	"net/url"
 	"testing"
 	"time"
@@ -279,6 +280,29 @@ func TestAggregateLedgerIncompleteOrder(t *testing.T) {
 			}
 			if len(stub.Requests) != 1 {
 				t.Errorf("got %d requests, want only the settled window", len(stub.Requests))
+			}
+		})
+	}
+}
+
+// A resumable checkpoint and each individual order can fit in int even
+// when adding them together would wrap a total on a 32-bit worker.
+func TestAggregateLedgerOverflow(t *testing.T) {
+	const nearLimit = math.MaxInt / 5000 * 5000 // Largest multiple of a five-game order.
+	for name, tc := range map[string]struct {
+		through           string
+		purchase, winning int
+	}{
+		"settled purchase": {"2026-04-27", nearLimit, 0},
+		"settled prize":    {"2026-04-27", 10000, nearLimit},
+		"unsettled prize":  {incSettled, 10000, nearLimit},
+	} {
+		t.Run(name, func(t *testing.T) {
+			prev := &checkpoint.Checkpoint{Start: "2020-01-01", Through: tc.through, Purchase: tc.purchase, Winning: tc.winning}
+			stub := &testutil.StubDoer{Handler: testutil.Sequence(incRow("5000"), incRow("null"))}
+			s, next, ok := aggregateLedgerIncremental(httpclient.NewWithDoer(stub), "20200101", aggNow(t), prev)
+			if ok || next != nil || s != (LedgerSummary{}) {
+				t.Errorf("summary=%+v checkpoint=%+v ok=%t, want failure without a checkpoint", s, next, ok)
 			}
 		})
 	}
