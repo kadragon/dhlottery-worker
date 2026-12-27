@@ -22,9 +22,8 @@ func TestCollectorSnapshotIsCopy(t *testing.T) {
 	c := &Collector{}
 	c.Add(Payload{Type: Success, Title: "Test", Message: "m"})
 	snapshot := c.Payloads()
-	snapshot = append(snapshot, Payload{Type: Error, Title: "Extra", Message: "x"})
-	_ = snapshot
-	if len(c.Payloads()) != 1 {
-		t.Errorf("mutating snapshot must not affect collector: %d", len(c.Payloads()))
+	snapshot[0].Message = "changed"
+	if got := c.Payloads(); len(got) != 1 || got[0].Message != "m" {
+		t.Errorf("mutating snapshot changed collected payloads: %+v", got)
 	}
 }
