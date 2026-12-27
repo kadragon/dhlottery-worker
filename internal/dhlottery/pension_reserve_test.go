@@ -233,6 +233,8 @@ func TestPensionReserveUnusableDrawDate(t *testing.T) {
 		"not a date":     {`,"DRAW_DATE":"미정"`, `"미정"`},
 		"no such day":    {`,"DRAW_DATE":"2026-02-30"`, `"2026-02-30"`},
 		"dashes only":    {`,"DRAW_DATE":"--"`, `"--"`},
+		"misplaced dash": {`,"DRAW_DATE":"2026-0-219"`, `"2026-0-219"`},
+		"slash":          {`,"DRAW_DATE":"2026/02/19"`, `"2026/02/19"`},
 		"year and month": {`,"DRAW_DATE":"2026-02"`, `"2026-02"`},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -214,6 +214,8 @@ func TestCheckWinningFailures(t *testing.T) {
 		responses []testutil.StubResponse
 		requests  int
 	}{
+		"misplaced dash":    {[]testutil.StubResponse{testutil.JSON(`{"data":{"total":1,"list":[{"epsdRflDt":"2025-1-210","ltWnAmt":5000}]}}`)}, 1},
+		"slash":             {[]testutil.StubResponse{testutil.JSON(`{"data":{"total":1,"list":[{"epsdRflDt":"2025/12/10","ltWnAmt":5000}]}}`)}, 1},
 		"missing draw date": {[]testutil.StubResponse{testutil.JSON(`{"data":{"total":1,"list":[{"ltWnAmt":5000}]}}`)}, 1},
 		"invalid draw date after a win": {[]testutil.StubResponse{testutil.JSON(`{"data":{"total":2,"list":[
 			{"epsdRflDt":"2025-12-10","ltWnAmt":5000},

@@ -176,7 +176,7 @@ func shrinks(prev, next *checkpoint.Checkpoint) bool {
 		// A successful full scan without settled orders has zero settled totals.
 		next = &checkpoint.Checkpoint{}
 	} else if prev.Start != next.Start {
-		start, err := datekst.ParseYmd(prev.Start)
+		start, err := datekst.ParseCheckpointYmd(prev.Start)
 		if err != nil || start != next.Start {
 			return false
 		}
