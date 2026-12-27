@@ -304,8 +304,8 @@ func TestCheckWinningRetriesTransientFailure(t *testing.T) {
 	if !ok || len(results) != 1 || results[0].PrizeAmount != 5000 {
 		t.Errorf("expected the win after one retry, got %+v, ok=%v", results, ok)
 	}
-	if len(stub.Requests) != 2 || len(*slept) != 1 || (*slept)[0] != ledgerRetryDelay {
-		t.Errorf("requests = %d, sleeps = %v; want one retry after %v", len(stub.Requests), *slept, ledgerRetryDelay)
+	if len(stub.Requests) != 2 || len(*slept) != 1 || (*slept)[0] != wantLedgerRetryDelay {
+		t.Errorf("requests = %d, sleeps = %v; want one retry after %v", len(stub.Requests), *slept, wantLedgerRetryDelay)
 	}
 }
 
@@ -326,6 +326,8 @@ func TestResolveLedgerStartDate(t *testing.T) {
 const aggRecentStart = "20260601"
 
 func aggNow(t *testing.T) time.Time { return parseTime(t, "2026-06-08T10:00:00+09:00") }
+
+const wantLedgerRetryDelay = 500 * time.Millisecond
 
 // noLedgerSleep stubs the ledger retry backoff and returns the recorded delays.
 func noLedgerSleep(t *testing.T) *[]time.Duration {
@@ -576,8 +578,8 @@ func TestAggregateLedgerTransientFailureRetried(t *testing.T) {
 	if stub.Requests[0].URL != stub.Requests[1].URL {
 		t.Errorf("retry URL differs: %q vs %q", stub.Requests[0].URL, stub.Requests[1].URL)
 	}
-	if len(*slept) != 1 || (*slept)[0] != ledgerRetryDelay {
-		t.Errorf("slept = %v, want one %v backoff", *slept, ledgerRetryDelay)
+	if len(*slept) != 1 || (*slept)[0] != wantLedgerRetryDelay {
+		t.Errorf("slept = %v, want one %v backoff", *slept, wantLedgerRetryDelay)
 	}
 }
 

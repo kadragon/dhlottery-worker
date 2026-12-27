@@ -230,7 +230,7 @@ func TestSendCombined(t *testing.T) {
 	stub := installDoer(t, testutil.Sequence(okResp()))
 	ok := SendCombinedNotification([]Payload{
 		{Type: Success, Title: "First", Message: "First message"},
-		{Type: Warning, Title: "Second", Message: "Second message"},
+		{Type: Warning, Title: "Second", Message: "m"},
 	})
 	if !ok {
 		t.Error("expected success")
@@ -239,9 +239,12 @@ func TestSendCombined(t *testing.T) {
 		t.Fatalf("expected exactly 1 request, got %d", len(stub.Requests))
 	}
 	var body telegramMessage
-	json.Unmarshal([]byte(stub.Requests[0].Body), &body)
-	if !strings.Contains(body.Text, "First") || !strings.Contains(body.Text, "Second") || !strings.Contains(body.Text, "---") {
-		t.Errorf("combined text missing parts/divider: %q", body.Text)
+	if err := json.Unmarshal([]byte(stub.Requests[0].Body), &body); err != nil {
+		t.Fatal(err)
+	}
+	const want = "✅ *First*\n\nFirst message\n\n---\n\n⚠️ *Second*\n\nm"
+	if body.Text != want {
+		t.Errorf("combined text = %q, want %q", body.Text, want)
 	}
 }
 
@@ -303,21 +306,26 @@ func TestUnconfirmedDelivery(t *testing.T) {
 }
 
 func TestTelegramRateLimitWait(t *testing.T) {
-	for name, limited := range map[string]testutil.StubResponse{
-		"body":   {Status: 429, Body: `{"ok":false,"parameters":{"retry_after":5}}`},
-		"header": {Status: 429, Header: http.Header{"Retry-After": {"5"}}},
+	for name, tc := range map[string]struct {
+		limited testutil.StubResponse
+		wait    time.Duration
+	}{
+		"body":       {testutil.StubResponse{Status: 429, Body: `{"ok":false,"parameters":{"retry_after":5}}`}, 5 * time.Second},
+		"header":     {testutil.StubResponse{Status: 429, Header: http.Header{"Retry-After": {"5"}}}, 5 * time.Second},
+		"one second": {testutil.StubResponse{Status: 429, Header: http.Header{"Retry-After": {"1"}}}, time.Second},
+		"maximum":    {testutil.StubResponse{Status: 429, Body: `{"ok":false,"parameters":{"retry_after":10}}`}, 10 * time.Second},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var elapsed time.Duration
 			stub := installDoer(t, func(_ int, _ testutil.RecordedRequest) (testutil.StubResponse, error) {
-				if elapsed < 5*time.Second {
-					return limited, nil
+				if elapsed < tc.wait {
+					return tc.limited, nil
 				}
 				return okResp(), nil
 			})
 			sleepFn = func(d time.Duration) { elapsed += d }
-			if !SendCombinedNotification([]Payload{{Title: "T"}}) || elapsed != 5*time.Second || len(stub.Requests) != 2 {
-				t.Errorf("waited %v over %d calls, want one retry after 5s", elapsed, len(stub.Requests))
+			if !SendCombinedNotification([]Payload{{Title: "T"}}) || elapsed != tc.wait || len(stub.Requests) != 2 {
+				t.Errorf("waited %v over %d calls, want one retry after %v", elapsed, len(stub.Requests), tc.wait)
 			}
 		})
 	}
