@@ -102,11 +102,20 @@ func Configured() bool {
 // waits retryDelay, or the rate-limit wait GitHub asks for when that is at
 // most maxRateLimitWait; a longer one is not retried (the second attempt
 // would fail the same way).
-func (g gist) requestWithRetry(method string, body []byte) (*http.Response, error) {
-	var resp *http.Response
-	var err error
+func (g gist) requestWithRetry(method string, body []byte) (status int, data []byte, err error) {
 	httpclient.Retry([]time.Duration{retryDelay}, sleep, func(_ int, final bool) (bool, time.Duration) {
-		resp, err = g.request(method, body) //nolint:bodyclose // closed here before a retry; the final resp is returned for the caller to close
+		var resp *http.Response
+		resp, err = g.request(method, body)
+		if err == nil {
+			defer func() { _ = resp.Body.Close() }()
+			status = resp.StatusCode
+			// Do returns after the headers. A read failure is still a transport
+			// error, but invalid JSON in a complete response is not retryable.
+			if method == http.MethodGet && status == http.StatusOK {
+				data, err = io.ReadAll(resp.Body)
+				err = httpclient.StripURL(err)
+			}
+		}
 		var wait time.Duration
 		if err == nil {
 			var limited bool
@@ -129,13 +138,12 @@ func (g gist) requestWithRetry(method string, body []byte) (*http.Response, erro
 		if err != nil {
 			fields[logger.FieldError] = err.Error()
 		} else {
-			fields[logger.FieldStatus] = resp.StatusCode
-			_ = resp.Body.Close()
+			fields[logger.FieldStatus] = status
 		}
 		logger.Warn("Ledger checkpoint request failed, retrying", fields)
 		return true, wait
 	})
-	return resp, err
+	return status, data, err
 }
 
 // rateLimitWait reports whether resp is a GitHub rate-limit response (429, or
@@ -205,17 +213,16 @@ func Load() *Checkpoint {
 // readCheckpoint fetches and decodes the checkpoint file. It returns the failure
 // as log fields, or nil on success.
 func (g gist) readCheckpoint() (*Checkpoint, logger.Fields) {
-	resp, err := g.requestWithRetry(http.MethodGet, nil)
+	status, data, err := g.requestWithRetry(http.MethodGet, nil)
 	if err != nil {
 		return nil, errorFields(err)
 	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return nil, logger.Fields{logger.FieldStatus: resp.StatusCode}
+	if status != http.StatusOK {
+		return nil, logger.Fields{logger.FieldStatus: status}
 	}
 
 	var payload gistPayload
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+	if err := json.NewDecoder(bytes.NewReader(data)).Decode(&payload); err != nil {
 		return nil, errorFields(err)
 	}
 	file, found := payload.Files[fileName]
@@ -309,13 +316,12 @@ func (g gist) writeFile(name, content string) logger.Fields {
 	if err != nil {
 		return errorFields(err)
 	}
-	resp, err := g.requestWithRetry(http.MethodPatch, body)
+	status, _, err := g.requestWithRetry(http.MethodPatch, body)
 	if err != nil {
 		return errorFields(err)
 	}
-	_ = resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return logger.Fields{logger.FieldStatus: resp.StatusCode}
+	if status < 200 || status >= 300 {
+		return logger.Fields{logger.FieldStatus: status}
 	}
 	return nil
 }

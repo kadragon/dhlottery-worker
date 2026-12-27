@@ -3,11 +3,13 @@ package checkpoint
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"reflect"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/kadragon/dhlottery-worker/internal/logger"
@@ -242,6 +244,34 @@ func TestLoadRetriesTransientFailureOnce(t *testing.T) {
 				t.Errorf("sleeps = %v, want [%v]", sleeps, retryDelay)
 			}
 		})
+	}
+}
+
+type interruptedReadDoer struct{ *testutil.StubDoer }
+
+func (d interruptedReadDoer) Do(req *http.Request) (*http.Response, error) {
+	resp, err := d.StubDoer.Do(req)
+	if err == nil && len(d.Requests) == 1 {
+		// Headers and part of the JSON arrived before the connection broke.
+		resp.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.MultiReader(resp.Body, iotest.ErrReader(io.ErrUnexpectedEOF)), resp.Body}
+	}
+	return resp, err
+}
+
+func TestLoadRetriesInterruptedBody(t *testing.T) {
+	configure(t)
+	valid := gistBody(t, `{"version":1,"start":"2020-01-01","through":"2026-08-23","purchase":1000,"winning":500}`)
+	stub := install(t, testutil.Sequence(testutil.JSON(`{"files":`), testutil.JSON(valid)))
+	doer = interruptedReadDoer{stub}
+
+	if cp := Load(); cp == nil || cp.Purchase != 1000 {
+		t.Fatalf("Load = %+v after %d requests, want checkpoint after retry", cp, len(stub.Requests))
+	}
+	if len(stub.Requests) != 2 || !reflect.DeepEqual(sleeps, []time.Duration{retryDelay}) {
+		t.Errorf("requests = %d, sleeps = %v, want one delayed retry", len(stub.Requests), sleeps)
 	}
 }
 
