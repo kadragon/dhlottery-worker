@@ -132,7 +132,7 @@ func TestPurchaseSuccess(t *testing.T) {
 	if form.Get("saleMdaDcd") != "10" {
 		t.Errorf("saleMdaDcd = %q", form.Get("saleMdaDcd"))
 	}
-	var games []map[string]json.RawMessage
+	var games []map[string]any
 	if err := json.Unmarshal([]byte(form.Get("param")), &games); err != nil {
 		t.Fatal(err)
 	}
@@ -141,9 +141,9 @@ func TestPurchaseSuccess(t *testing.T) {
 	}
 	for i, letter := range []string{"A", "B", "C", "D", "E"} {
 		game := games[i]
-		if string(game["alpabet"]) != fmt.Sprintf("%q", letter) ||
-			string(game["genType"]) != `"0"` || string(game["arrGameChoiceNum"]) != "null" {
-			t.Errorf("expected auto-pick %s, got %s", letter, game)
+		numbers, present := game["arrGameChoiceNum"]
+		if game["alpabet"] != letter || game["genType"] != "0" || !present || numbers != nil {
+			t.Errorf("expected auto-pick %s, got %v", letter, game)
 		}
 	}
 	if form.Get("ROUND_DRAW_DATE") != "2026/05/16" { // the Saturday after buyNow
