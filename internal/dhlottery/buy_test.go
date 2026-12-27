@@ -222,3 +222,18 @@ func TestPurchaseMissingReadyServer(t *testing.T) {
 		})
 	}
 }
+
+func TestPurchaseUnconfirmedResult(t *testing.T) {
+	for _, body := range []string{`{}`, `{"result":{"resultCode":" ","resultMsg":"Success"}}`} {
+		t.Run(body, func(t *testing.T) {
+			client, _ := buyClient(readyOK, testutil.JSON(body), nil, nil)
+			col := &notify.Collector{}
+			spent := purchaseLottery(client, buyNow(t), col)
+			got := col.Payloads()
+			if spent != 0 || len(got) != 1 || got[0].Type != notify.Error ||
+				got[0].Title != "로또 구매 결과 확인 필요" || !strings.Contains(got[0].Message, "구매 내역") {
+				t.Errorf("spent = %d, payloads = %+v, want a request to verify the order", spent, got)
+			}
+		})
+	}
+}

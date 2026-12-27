@@ -131,6 +131,14 @@ func purchaseLottery(client *httpclient.Client, now time.Time, collector *notify
 	}
 
 	if result.Result.ResultCode != constants.PurchaseSuccessCode {
+		if strings.TrimSpace(result.Result.ResultCode) == "" {
+			collector.Add(notify.Payload{
+				Type:    notify.Error,
+				Title:   "로또 구매 결과 확인 필요",
+				Message: "구매 결과를 확인할 수 없습니다. 다시 구매하기 전에 구매 내역을 확인해주세요.",
+			})
+			return 0
+		}
 		collector.Add(notify.Payload{
 			Type:    notify.Error,
 			Title:   titleBuyFail,
