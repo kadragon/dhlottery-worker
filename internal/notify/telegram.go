@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"regexp"
 	"strings"
@@ -118,10 +119,21 @@ func sendTelegramMessage(text string) bool {
 		}
 
 		status := resp.StatusCode
-		_ = resp.Body.Close()
+		defer resp.Body.Close() //nolint:errcheck
 
 		if status >= 200 && status < 300 {
-			sent = true
+			// A 2xx without confirmation is ambiguous. Preserve the message
+			// through the workflow's failure path without resending it.
+			var result struct {
+				OK bool `json:"ok"`
+			}
+			body, err := io.ReadAll(resp.Body)
+			sent = err == nil && json.Unmarshal(body, &result) == nil && result.OK
+			if !sent {
+				logger.Error("Telegram delivery was not confirmed", logger.Fields{
+					logger.FieldEvent: failureEvent, logger.FieldStatus: status,
+				})
+			}
 			return false, 0
 		}
 

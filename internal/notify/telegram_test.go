@@ -287,3 +287,17 @@ func TestEscapeMarkdown(t *testing.T) {
 		t.Errorf("backslash not escaped: %q", got)
 	}
 }
+
+func TestUnconfirmedDelivery(t *testing.T) {
+	for _, body := range []string{`{"ok":false}`, `{}`, `<html>maintenance</html>`, `{"ok":true`} {
+		t.Run(body, func(t *testing.T) {
+			stub := installDoer(t, testutil.Sequence(testutil.JSON(body)))
+			if SendCombinedNotification([]Payload{{Type: Success, Title: "T"}}) {
+				t.Error("unconfirmed delivery would skip the undelivered copy")
+			}
+			if len(stub.Requests) != 1 {
+				t.Error("an ambiguous response must not cause a duplicate send")
+			}
+		})
+	}
+}
