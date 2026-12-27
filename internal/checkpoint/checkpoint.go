@@ -118,9 +118,9 @@ func (g gist) requestWithRetry(method string, body []byte) (status int, data []b
 		}
 		var wait time.Duration
 		if err == nil {
-			var limited bool
-			wait, limited = rateLimitWait(resp)
-			if !limited && !httpclient.TransientStatus(resp.StatusCode) {
+			var retry bool
+			wait, retry = retryWait(resp)
+			if !retry {
 				return false, 0
 			}
 			if wait > maxRateLimitWait {
@@ -146,15 +146,13 @@ func (g gist) requestWithRetry(method string, body []byte) (status int, data []b
 	return status, data, err
 }
 
-// rateLimitWait reports whether resp is a GitHub rate-limit response (429, or
-// 403 carrying rate-limit headers; a bare 403 is a permission error) and how
-// long GitHub asks to wait: Retry-After seconds, else the time until
-// x-ratelimit-reset (plus resetBuffer) when x-ratelimit-remaining is 0. A
-// zero wait means none was given. An exhausted limit with no parseable reset
-// is reported as not rate limited, so a 403 is not retried. See https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api.
-func rateLimitWait(resp *http.Response) (time.Duration, bool) {
+// retryWait reports whether to retry and any delay requested by GitHub.
+// Handle 429 and 403 together so an exhausted limit without a usable reset
+// cannot fall through to the generic transient-status retry for 429.
+// See https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api.
+func retryWait(resp *http.Response) (time.Duration, bool) {
 	if resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode != http.StatusForbidden {
-		return 0, false
+		return 0, httpclient.TransientStatus(resp.StatusCode)
 	}
 	if secs, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil {
 		return time.Duration(secs) * time.Second, true
