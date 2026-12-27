@@ -1,6 +1,7 @@
 package dhlottery
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -131,9 +132,19 @@ func TestPurchaseSuccess(t *testing.T) {
 	if form.Get("saleMdaDcd") != "10" {
 		t.Errorf("saleMdaDcd = %q", form.Get("saleMdaDcd"))
 	}
-	param := form.Get("param")
-	if !strings.Contains(param, `"genType":"0"`) || !strings.Contains(param, `"arrGameChoiceNum":null`) {
-		t.Errorf("param JSON = %q", param)
+	var games []map[string]any
+	if err := json.Unmarshal([]byte(form.Get("param")), &games); err != nil {
+		t.Fatal(err)
+	}
+	if len(games) != 5 {
+		t.Fatalf("submitted %d games, want 5", len(games))
+	}
+	for i, letter := range []string{"A", "B", "C", "D", "E"} {
+		game := games[i]
+		numbers, present := game["arrGameChoiceNum"]
+		if game["alpabet"] != letter || game["genType"] != "0" || !present || numbers != nil {
+			t.Errorf("expected auto-pick %s, got %v", letter, game)
+		}
 	}
 	if form.Get("ROUND_DRAW_DATE") != "2026/05/16" { // the Saturday after buyNow
 		t.Errorf("ROUND_DRAW_DATE = %q", form.Get("ROUND_DRAW_DATE"))
@@ -194,10 +205,19 @@ func TestPurchaseNetworkErrorOnReady(t *testing.T) {
 }
 
 func TestPurchaseNetworkErrorOnExecution(t *testing.T) {
-	client, _ := buyClient(readyOK, execBuySuccess, nil, errors.New("Network error"))
+	client, stub := buyClient(readyOK, execBuySuccess, nil, errors.New("Network error"))
 	col := &notify.Collector{}
 	spent := purchaseLottery(client, buyNow(t), col)
 	assertBuyFailed(t, spent, col, "구매 중 오류가 발생했습니다: Network error")
+	attempts := 0
+	for _, req := range stub.Requests {
+		if strings.Contains(req.URL, "execBuy") {
+			attempts++
+		}
+	}
+	if attempts != 1 {
+		t.Errorf("submitted %d orders after an ambiguous failure, want 1", attempts)
+	}
 }
 
 func TestPurchaseCollectorSuccess(t *testing.T) {
@@ -219,6 +239,21 @@ func TestPurchaseMissingReadyServer(t *testing.T) {
 				t.Error("submitted without a ready server")
 			}
 			assertBuyFailed(t, spent, col, "구매 중 오류가 발생했습니다: Purchase ready failed: missing ready_ip")
+		})
+	}
+}
+
+func TestPurchaseUnconfirmedResult(t *testing.T) {
+	for _, body := range []string{`{}`, `{"result":{"resultCode":" ","resultMsg":"Success"}}`} {
+		t.Run(body, func(t *testing.T) {
+			client, _ := buyClient(readyOK, testutil.JSON(body), nil, nil)
+			col := &notify.Collector{}
+			spent := purchaseLottery(client, buyNow(t), col)
+			got := col.Payloads()
+			if spent != 0 || len(got) != 1 || got[0].Type != notify.Error ||
+				got[0].Title != "로또 구매 결과 확인 필요" || !strings.Contains(got[0].Message, "구매 내역") {
+				t.Errorf("spent = %d, payloads = %+v, want a request to verify the order", spent, got)
+			}
 		})
 	}
 }

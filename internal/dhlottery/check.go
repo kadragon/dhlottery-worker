@@ -274,11 +274,11 @@ func resumableThrough(cp *checkpoint.Checkpoint, start, settled string) (through
 	if cp == nil || cp.Purchase < 0 || cp.Winning < 0 {
 		return "", false
 	}
-	cpStart, err := datekst.ParseYmd(cp.Start)
+	cpStart, err := datekst.ParseCheckpointYmd(cp.Start)
 	if err != nil || cpStart != start {
 		return "", false
 	}
-	through, err = datekst.ParseYmd(cp.Through)
+	through, err = datekst.ParseCheckpointYmd(cp.Through)
 	if err != nil || through < start || through > settled {
 		return "", false
 	}

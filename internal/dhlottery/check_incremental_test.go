@@ -193,7 +193,7 @@ func TestAggregateLedgerIncrementalStartAfterNow(t *testing.T) {
 // A malformed start date must report failure, not a zero summary tagged as real.
 func TestAggregateLedgerIncrementalInvalidStart(t *testing.T) {
 	client, stub := checkClient(testutil.StubResponse{Status: 200, Body: ledgerFixture(t)})
-	for _, bad := range []string{"foo", "2026-6-1", "", "20261332"} {
+	for _, bad := range []string{"foo", "2026-6-1", "", "2026-1-010", "2026/10/10", "20261332"} {
 		if s, next, ok := aggregateLedgerIncremental(client, bad, aggNow(t), nil); ok || next != nil || s != (LedgerSummary{}) {
 			t.Errorf("start %q: expected (zero, nil, false), got (%+v, %+v, %v)", bad, s, next, ok)
 		}

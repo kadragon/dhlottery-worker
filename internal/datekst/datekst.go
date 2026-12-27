@@ -60,15 +60,23 @@ func NextSaturdayKst(now time.Time) string {
 	return FormatKstYmd(nextSaturday)
 }
 
-// ParseYmd reads a date from outside the run (YYYY-MM-DD or YYYYMMDD) and
-// returns it as YYYY-MM-DD, the one format the rest of this package takes and
-// returns. Dashes are ignored; anything but a real date is an error.
+// ParseYmd accepts only YYYY-MM-DD or YYYYMMDD and returns YYYY-MM-DD.
 func ParseYmd(date string) (string, error) {
-	t, err := time.Parse("20060102", strings.ReplaceAll(date, "-", ""))
+	layout := time.DateOnly
+	if len(date) == len("20060102") {
+		layout = "20060102"
+	}
+	t, err := time.Parse(layout, date)
 	if err != nil {
 		return "", err
 	}
 	return t.Format(time.DateOnly), nil
+}
+
+// ParseCheckpointYmd preserves the legacy tolerance for misplaced dashes
+// in stored dates. External dates must use ParseYmd directly.
+func ParseCheckpointYmd(date string) (string, error) {
+	return ParseYmd(strings.ReplaceAll(date, "-", ""))
 }
 
 // AddDaysToYmd adds days to a YYYY-MM-DD date.

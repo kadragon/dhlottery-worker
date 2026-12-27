@@ -123,6 +123,12 @@ func TestPensionReserveSuccess(t *testing.T) {
 		decrypted["checkMyReserve"].Get("winDate") != "" {
 		t.Errorf("checkMyReserve form = %v", decrypted["checkMyReserve"])
 	}
+	for _, call := range []string{"checkMyReserve", "addMyReserve"} {
+		form := decrypted[call]
+		if form.Get("totalBuyCnt") != "5" || form.Get("totalBuyAmt") != "5000" {
+			t.Errorf("%s: expected five tickets for 5000 KRW, got %v", call, form)
+		}
+	}
 	if decrypted["addMyReserve"].Get("winDate") != "2026.02.26" {
 		t.Errorf("addMyReserve winDate = %q, want 2026.02.26", decrypted["addMyReserve"].Get("winDate"))
 	}
@@ -233,6 +239,8 @@ func TestPensionReserveUnusableDrawDate(t *testing.T) {
 		"not a date":     {`,"DRAW_DATE":"미정"`, `"미정"`},
 		"no such day":    {`,"DRAW_DATE":"2026-02-30"`, `"2026-02-30"`},
 		"dashes only":    {`,"DRAW_DATE":"--"`, `"--"`},
+		"misplaced dash": {`,"DRAW_DATE":"2026-0-219"`, `"2026-0-219"`},
+		"slash":          {`,"DRAW_DATE":"2026/02/19"`, `"2026/02/19"`},
 		"year and month": {`,"DRAW_DATE":"2026-02"`, `"2026-02"`},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -252,7 +260,7 @@ func TestPensionReserveUnusableDrawDate(t *testing.T) {
 func TestPensionReserveUndashedDrawDate(t *testing.T) {
 	client, decrypted, _ := pensionClient(t, pensionScenario{
 		round:   `{"resultCode":"100","ROUND":"303","DRAW_DATE":"20260219"}`,
-		deposit: `{"resultCode":"100","deposit":"10000"}`,
+		deposit: `{"resultCode":"100","deposit":"5000"}`,
 		dup:     `{"resultCode":"100","doubleRound":[]}`,
 		add:     `{"resultCode":"100","reserveOrderNo":"A-1"}`,
 	})

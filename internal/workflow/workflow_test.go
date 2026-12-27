@@ -340,8 +340,13 @@ func TestRunWorkflowSavesUndeliveredOnSendFailure(t *testing.T) {
 	saved := installUndelivered(t)
 
 	now := time.Date(2026, 10, 12, 1, 0, 0, 0, time.UTC)
-	if RunWorkflow(now, newFake()) {
+	f := newFake()
+	f.depositErr = errors.New("deposit lookup failed")
+	if RunWorkflow(now, f) {
 		t.Error("RunWorkflow = true, want false even though the message is in the gist")
+	}
+	if cap.calls != 1 || len(cap.payloads) != 2 {
+		t.Fatalf("expected one send with the deposit error and settlement, got %+v", cap)
 	}
 	if len(*saved) != 1 {
 		t.Fatalf("saveUndelivered calls = %d, want 1", len(*saved))
