@@ -146,10 +146,20 @@ func aggregateLedger(client Client, now time.Time) (dhlottery.LedgerSummary, boo
 	} else {
 		summary, next, ok = client.AggregateLedgerIncremental(now, prev)
 	}
-	if ok && next != nil && (prev == nil || *next != *prev) {
+	if ok && next != nil && checkpointChanged(prev, *next) {
 		saveCheckpoint(*next)
 	}
 	return summary, ok
+}
+
+// checkpointChanged ignores the schema version supplied by Save after
+// aggregation. Load has already validated the stored version.
+func checkpointChanged(prev *checkpoint.Checkpoint, next checkpoint.Checkpoint) bool {
+	if prev == nil {
+		return true
+	}
+	next.Version = prev.Version
+	return next != *prev
 }
 
 // shrinks reports (and logs) a next checkpoint whose totals fall below prev's

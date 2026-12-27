@@ -607,3 +607,15 @@ func TestForcedRescanDoesNotReportShrinkingTotals(t *testing.T) {
 		})
 	}
 }
+
+func TestForcedRescanSkipsUnchangedVersionedCheckpoint(t *testing.T) {
+	t.Setenv("LEDGER_START_DATE", "20200101")
+	// Load returns the schema version, but the aggregator leaves it to Save.
+	prev := &checkpoint.Checkpoint{Version: 1, Start: "2020-01-01", Through: "2026-08-31", Purchase: 5000}
+	cp := installCheckpoint(t, prev)
+	f := newFake()
+	f.aggNext = &checkpoint.Checkpoint{Start: prev.Start, Through: prev.Through, Purchase: prev.Purchase}
+	if _, ok := aggregateLedger(f, firstMonday); !ok || len(cp.saved) != 0 {
+		t.Errorf("ok=%t saved=%v, want no rewrite of identical totals", ok, cp.saved)
+	}
+}
