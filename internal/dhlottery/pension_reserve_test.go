@@ -298,3 +298,27 @@ func TestPensionReserveMissingSession(t *testing.T) {
 	spent := reservePensionNextWeek(client, col)
 	assertNotReserved(t, spent, col, reserveFailure("연금복권 예약 중 오류가 발생했습니다: Missing session cookie for pension reserve", notify.KV{Key: "오류코드", Value: "PENSION_AUTH_MISSING"}, notify.KV{Key: "대상회차", Value: "304회"}))
 }
+
+func TestPensionReserveIncompleteDuplicateCheck(t *testing.T) {
+	for _, dup := range []string{
+		`{"resultCode":"100"}`,
+		`{"resultCode":"100","doubleRound":null}`,
+		`{"resultCode":"100","doubleRound":[{"doubleRound":"303"},{"doubleCnt":"5"}]}`,
+		`{"resultCode":"100","doubleRound":[{"doubleRound":"unknown"}]}`,
+	} {
+		t.Run(dup, func(t *testing.T) {
+			client, _, stub := pensionClient(t, pensionScenario{
+				deposit: `{"resultCode":"100","deposit":"10000"}`,
+				dup:     dup,
+				add:     `{"resultCode":"100","reserveOrderNo":"A-1"}`,
+			})
+			col := &notify.Collector{}
+			spent := reservePensionNextWeek(client, col)
+			if _, called := findRequest(stub, "addMyReserve"); called {
+				t.Error("submitted without a conclusive duplicate check")
+			}
+			assertNotReserved(t, spent, col, reserveFailure("연금복권 중복 예약 확인에 실패했습니다. 예약 내역을 확인해주세요.",
+				notify.KV{Key: "대상회차", Value: "304회"}))
+		})
+	}
+}
