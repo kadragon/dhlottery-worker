@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"reflect"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/kadragon/dhlottery-worker/internal/httpclient"
 	"github.com/kadragon/dhlottery-worker/internal/testutil"
@@ -155,4 +157,71 @@ func TestTransientStatus(t *testing.T) {
 			t.Errorf("TransientStatus(%d) = true, want false", code)
 		}
 	}
+}
+func TestCookieDeletion(t *testing.T) {
+	for _, attr := range []string{"Max-Age=0", "Expires=Thu, 01 Jan 1970 00:00:00 GMT"} {
+		t.Run(attr, func(t *testing.T) {
+			client, stub := newClient(testutil.Sequence(
+				setCookieResp("userId=old", "lang=ko"),
+				setCookieResp("userId=deleted; Path=/; "+attr),
+				setCookieResp("userId=new"),
+			))
+			for i := range 3 {
+				if _, err := client.Fetch("https://example.com", httpclient.RequestOptions{}); err != nil {
+					t.Fatal(err)
+				}
+				if i == 1 && client.Cookie("userId") != "" {
+					t.Error("deleted cookie still present")
+				}
+			}
+			if got := stub.Requests[2].Header.Get("Cookie"); got != "lang=ko" {
+				t.Errorf("after deletion, Cookie = %q", got)
+			}
+			if got := client.CookieHeader(); got != "lang=ko; userId=new" {
+				t.Errorf("after reissue, Cookie = %q", got)
+			}
+		})
+	}
+}
+
+func TestCookieValues(t *testing.T) {
+	client, _ := newClient(testutil.Sequence(setCookieResp(
+		`userId=""`, `lang="ko kr"`,
+		"session=active; Max-Age=60; Expires=Thu, 01 Jan 1970 00:00:00 GMT",
+	)))
+	if _, err := client.Fetch("https://example.com", httpclient.RequestOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := client.Cookie("userId"); got != "" {
+		t.Errorf("empty cookie = %q", got)
+	}
+	if got := client.CookieHeader(); got != `userId=""; lang="ko kr"; session=active` {
+		t.Errorf("Cookie = %q", got)
+	}
+}
+
+func TestLongCookieLifetime(t *testing.T) {
+	client, _ := newClient(testutil.Sequence(setCookieResp("session=active; Max-Age=9999999999")))
+	if _, err := client.Fetch("https://example.com", httpclient.RequestOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := client.Cookie("session"); got != "active" {
+		t.Errorf("cookie with a long positive lifetime = %q, want active", got)
+	}
+}
+
+func TestCookieExpiresBetweenRequests(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client, _ := newClient(testutil.Sequence(setCookieResp("session=short; Max-Age=1", "lang=ko")))
+		if _, err := client.Fetch("https://example.com", httpclient.RequestOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if client.Cookie("session") != "short" {
+			t.Fatal("cookie missing before expiry")
+		}
+		time.Sleep(time.Second)
+		if client.Cookie("session") != "" || client.CookieHeader() != "lang=ko" {
+			t.Error("expired cookie still present")
+		}
+	})
 }

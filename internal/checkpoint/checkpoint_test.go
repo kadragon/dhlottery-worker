@@ -3,11 +3,13 @@ package checkpoint
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"reflect"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/kadragon/dhlottery-worker/internal/logger"
@@ -245,6 +247,34 @@ func TestLoadRetriesTransientFailureOnce(t *testing.T) {
 	}
 }
 
+type interruptedReadDoer struct{ *testutil.StubDoer }
+
+func (d interruptedReadDoer) Do(req *http.Request) (*http.Response, error) {
+	resp, err := d.StubDoer.Do(req)
+	if err == nil && len(d.Requests) == 1 {
+		// Headers and part of the JSON arrived before the connection broke.
+		resp.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.MultiReader(resp.Body, iotest.ErrReader(io.ErrUnexpectedEOF)), resp.Body}
+	}
+	return resp, err
+}
+
+func TestLoadRetriesInterruptedBody(t *testing.T) {
+	configure(t)
+	valid := gistBody(t, `{"version":1,"start":"2020-01-01","through":"2026-08-23","purchase":1000,"winning":500}`)
+	stub := install(t, testutil.Sequence(testutil.JSON(`{"files":`), testutil.JSON(valid)))
+	doer = interruptedReadDoer{stub}
+
+	if cp := Load(); cp == nil || cp.Purchase != 1000 {
+		t.Fatalf("Load = %+v after %d requests, want checkpoint after retry", cp, len(stub.Requests))
+	}
+	if len(stub.Requests) != 2 || !reflect.DeepEqual(sleeps, []time.Duration{retryDelay}) {
+		t.Errorf("requests = %d, sleeps = %v, want one delayed retry", len(stub.Requests), sleeps)
+	}
+}
+
 func TestSaveRetriesTransientFailureOnce(t *testing.T) {
 	for name, status := range transientCases {
 		t.Run(name, func(t *testing.T) {
@@ -312,6 +342,8 @@ func TestRateLimitRetryHonorsServerWait(t *testing.T) {
 		"403 remaining 0 reset":     {403, http.Header{"X-Ratelimit-Remaining": {"0"}, "X-Ratelimit-Reset": {"1700000004"}}, 2, []time.Duration{5 * time.Second}},
 		"403 remaining 0 past":      {403, http.Header{"X-Ratelimit-Remaining": {"0"}, "X-Ratelimit-Reset": {"1699999990"}}, 2, []time.Duration{resetBuffer}},
 		"403 remaining 0 no reset":  {403, http.Header{"X-Ratelimit-Remaining": {"0"}}, 1, nil},
+		"429 remaining 0 no reset":  {429, http.Header{"X-Ratelimit-Remaining": {"0"}}, 1, nil},
+		"429 remaining 0 bad reset": {429, http.Header{"X-Ratelimit-Remaining": {"0"}, "X-Ratelimit-Reset": {"invalid"}}, 1, nil},
 		"429 no headers":            {429, nil, 2, []time.Duration{retryDelay}},
 		"429 Retry-After over cap":  {429, http.Header{"Retry-After": {"60"}}, 1, nil},
 		"403 reset over cap":        {403, http.Header{"X-Ratelimit-Remaining": {"0"}, "X-Ratelimit-Reset": {"1700003600"}}, 1, nil},

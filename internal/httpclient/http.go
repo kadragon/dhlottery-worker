@@ -8,7 +8,9 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -56,11 +58,16 @@ func (r *Response) JSON(v any) error {
 	return StripJSONValue(json.Unmarshal(r.body, v))
 }
 
+type storedCookie struct {
+	value, pair string
+	expires     time.Time
+}
+
 // Client manages cookies across requests.
 type Client struct {
 	doer    Doer
 	order   []string
-	cookies map[string]string
+	cookies map[string]storedCookie
 }
 
 // New returns a Client backed by a real http.Client that does not follow
@@ -76,43 +83,69 @@ func New() *Client {
 
 // NewWithDoer returns a Client backed by the given Doer. Intended for tests.
 func NewWithDoer(d Doer) *Client {
-	return &Client{doer: d, cookies: map[string]string{}}
+	return &Client{doer: d, cookies: map[string]storedCookie{}}
 }
 
 // Cookie returns the stored value for name, or "".
 func (c *Client) Cookie(name string) string {
-	return c.cookies[name]
+	c.dropExpired()
+	return c.cookies[name].value
+}
+
+func (c *Client) dropExpired() {
+	now := time.Now()
+	c.order = slices.DeleteFunc(c.order, func(name string) bool {
+		expires := c.cookies[name].expires
+		if expires.IsZero() || expires.After(now) {
+			return false
+		}
+		delete(c.cookies, name)
+		return true
+	})
 }
 
 // SetCookie sets a cookie value directly (used to seed sessions in tests).
 func (c *Client) SetCookie(name, value string) {
-	c.store(name, value)
+	c.store(name, storedCookie{value: value, pair: name + "=" + value})
 }
 
 // CookieHeader returns the serialized Cookie header in insertion order.
 func (c *Client) CookieHeader() string {
+	c.dropExpired()
 	parts := make([]string, 0, len(c.order))
 	for _, name := range c.order {
-		parts = append(parts, name+"="+c.cookies[name])
+		parts = append(parts, c.cookies[name].pair)
 	}
 	return strings.Join(parts, "; ")
 }
 
-func (c *Client) store(name, value string) {
+func (c *Client) store(name string, cookie storedCookie) {
 	if _, exists := c.cookies[name]; !exists {
 		c.order = append(c.order, name)
 	}
-	c.cookies[name] = value
+	c.cookies[name] = cookie
 }
 
-func (c *Client) capture(name, value string) {
-	if existing, exists := c.cookies[name]; exists && existing != value {
+func (c *Client) capture(cookie *http.Cookie) {
+	name := cookie.Name
+	if existing, ok := c.cookies[name]; ok && existing.value != cookie.Value {
 		logger.Warn("Cookie overwritten with different value", logger.Fields{
 			"event": "cookie_overwritten",
 			"name":  name,
 		})
 	}
-	c.store(name, value)
+	// Max-Age takes precedence over Expires. net/http maps Max-Age=0 to -1.
+	expires := cookie.Expires
+	if cookie.MaxAge != 0 {
+		// Cap seconds before converting to nanoseconds to avoid wrapping into the past.
+		seconds := min(int64(cookie.MaxAge), math.MaxInt64/int64(time.Second))
+		expires = time.Now().Add(time.Duration(seconds) * time.Second)
+	}
+	// Preserve quoting on the wire while exposing the decoded value to callers.
+	req := http.Request{Header: make(http.Header)}
+	req.AddCookie(cookie)
+	c.store(name, storedCookie{value: cookie.Value, pair: req.Header.Get("Cookie"), expires: expires})
+	c.dropExpired()
 }
 
 // Fetch performs a request, adding the User-Agent and stored cookies and
@@ -146,11 +179,8 @@ func (c *Client) Fetch(rawURL string, opts RequestOptions) (*Response, error) {
 	}
 	defer resp.Body.Close() //nolint:errcheck
 
-	for _, setCookie := range resp.Header.Values("Set-Cookie") {
-		name, value := parseCookie(setCookie)
-		if name != "" {
-			c.capture(name, value)
-		}
+	for _, cookie := range resp.Cookies() {
+		c.capture(cookie)
 	}
 
 	raw, err := io.ReadAll(resp.Body)
@@ -163,20 +193,4 @@ func (c *Client) Fetch(rawURL string, opts RequestOptions) (*Response, error) {
 		Header: resp.Header,
 		body:   raw,
 	}, nil
-}
-
-// parseCookie extracts the name and value from a Set-Cookie header value.
-// It splits on the first '=' so values containing '=' (e.g. "abc.def==") are
-// preserved.
-func parseCookie(setCookie string) (name, value string) {
-	pair := setCookie
-	if idx := strings.IndexByte(pair, ';'); idx >= 0 {
-		pair = pair[:idx]
-	}
-	pair = strings.TrimSpace(pair)
-	eq := strings.IndexByte(pair, '=')
-	if eq < 0 {
-		return strings.TrimSpace(pair), ""
-	}
-	return strings.TrimSpace(pair[:eq]), strings.TrimSpace(pair[eq+1:])
 }
