@@ -225,3 +225,23 @@ func TestCookieExpiresBetweenRequests(t *testing.T) {
 		}
 	})
 }
+
+func TestFetchOmitsExpiredCookie(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client, doer := newClient(testutil.Sequence(
+			setCookieResp("session=short; Max-Age=1", "lang=ko"),
+			testutil.StubResponse{Status: 200},
+		))
+		if _, err := client.Fetch("https://example.com", httpclient.RequestOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Second)
+		// Fetch must handle expiry even when no Cookie lookup has cleaned the jar.
+		if _, err := client.Fetch("https://example.com/page", httpclient.RequestOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if got := doer.Requests[1].Header.Get("Cookie"); got != "lang=ko" {
+			t.Errorf("Cookie header = %q, want lang=ko", got)
+		}
+	})
+}
