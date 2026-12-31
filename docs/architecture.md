@@ -8,7 +8,7 @@ In-memory cookies only. The one piece of external state is an optional ledger ch
 
 Core workflow: `init session → login → check deposit → (charge init + warn) or (pension reserve → purchase) → check winning → aggregate ledger (주간 결산) → notify`
 
-Non-critical operations (charge init, pension reserve, winning check, Telegram failures) do not abort the workflow.
+Non-critical operations (charge init, pension reserve, winning check, Telegram failures) do not abort the workflow. The worker reports collected errors and Telegram delivery separately after the combined send. Scheduled and manual runs use one concurrency group. See [purchase safety](runbook.md#purchase-safety) for the limits of the account checks.
 
 ## Layer Map
 
@@ -92,7 +92,7 @@ adversarial TS-vs-Go diff review:
 ## Business Rules
 
 - **Minimum balance**: 10,000 KRW (`WeeklyCombinedRequiredBalance`: lotto 5,000 + pension reserve 5,000). If insufficient: charge init + warning; both the pension reserve and the lotto purchase are skipped.
-- **Purchase**: 5 auto-pick games, 5,000 KRW total. Atomic — partial purchase not allowed.
+- **Purchase**: 5 auto-pick games, 5,000 KRW total. Only submit after a complete recent ledger lookup rules out a visible order for this round.
 - **Winning check**: Previous week (Mon–Sun, KST). All wins (lotto + pension), detected on `ltWnAmt > 0`, are added up as `지난주 당첨` in the weekly settlement; there is no separate notification for a win.
 - **Pension reserve**: Next week's round, auto-reserved (el.dhlottery.co.kr).
 

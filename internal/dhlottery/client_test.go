@@ -179,7 +179,7 @@ func TestEveryRequestCarriesUserAgent(t *testing.T) {
 			testutil.JSON(roundJSON), testutil.JSON(balanceJSON(0)), testutil.StubResponse{Status: 200},
 		)}, func(c *Client) { _, _ = c.CheckDeposit(constants.WeeklyCombinedRequiredBalance) }, 3},
 		"buy": {&testutil.StubDoer{Handler: buyHandler(readyOK, execBuySuccess, nil, nil)},
-			func(c *Client) { c.Buy(now) }, 4},
+			func(c *Client) { c.Buy(now) }, 5},
 		"pension": {pensionStub, func(c *Client) { c.http = pension; c.ReservePensionNextWeek() }, 6},
 		"ledger": {&testutil.StubDoer{Handler: testutil.Sequence(testutil.JSON(`{"data":{"total":0,"list":[]}}`))},
 			func(c *Client) { c.CheckWinning(now) }, 1},

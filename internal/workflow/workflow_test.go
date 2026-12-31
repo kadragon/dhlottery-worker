@@ -23,6 +23,7 @@ type fakeClient struct {
 	depositArg   int
 	buyNow       time.Time
 	buySpent     int
+	buyOutcome   notify.Type
 	reserveSpent int
 	wins         []dhlottery.WinningResult
 	winsFailed   bool
@@ -67,6 +68,9 @@ func (f *fakeClient) ReservePensionNextWeek() int {
 func (f *fakeClient) Buy(now time.Time) int {
 	f.buy++
 	f.buyNow = now
+	if f.buyOutcome != "" {
+		f.collector.Add(notify.Payload{Type: f.buyOutcome, Title: "Synthetic purchase result"})
+	}
 	return f.buySpent
 }
 func (f *fakeClient) CheckWinning(time.Time) ([]dhlottery.WinningResult, bool) {
@@ -113,8 +117,8 @@ func TestRunWorkflowComplete(t *testing.T) {
 	f := newFake()
 
 	now := time.Now()
-	if !RunWorkflow(now, f) {
-		t.Error("expected true")
+	if got := RunWorkflow(now, f); got.Failed || !got.Notified {
+		t.Errorf("unexpected result %+v", got)
 	}
 	if !f.buyNow.Equal(now) {
 		t.Errorf("Buy now = %v, want the run's %v", f.buyNow, now)
@@ -261,7 +265,9 @@ func TestRunWorkflowInsufficientDeposit(t *testing.T) {
 	f := newFake()
 	f.depositOK = false
 
-	RunWorkflow(time.Now(), f)
+	if got := RunWorkflow(time.Now(), f); got.Failed || !got.Notified {
+		t.Errorf("unexpected result %+v", got)
+	}
 	if f.reserve != 0 || f.buy != 0 {
 		t.Error("reserve/buy must be skipped when deposit insufficient")
 	}
@@ -275,7 +281,9 @@ func TestRunWorkflowLoginError(t *testing.T) {
 	f := newFake()
 	f.loginErr = errors.New("boom")
 
-	RunWorkflow(time.Now(), f)
+	if got := RunWorkflow(time.Now(), f); !got.Failed || !got.Notified {
+		t.Errorf("login failure hidden: %+v", got)
+	}
 	if f.checkDeposit != 0 || f.buy != 0 || f.checkWinning != 0 {
 		t.Error("login error must short-circuit the workflow")
 	}
@@ -292,8 +300,8 @@ func TestRunWorkflowDepositError(t *testing.T) {
 	f := newFake()
 	f.depositErr = errors.New("deposit failed")
 
-	if !RunWorkflow(time.Now(), f) {
-		t.Error("expected true when send succeeds")
+	if got := RunWorkflow(time.Now(), f); !got.Failed || !got.Notified {
+		t.Errorf("deposit error hidden: %+v", got)
 	}
 	if f.buy != 0 {
 		t.Error("buy must be skipped after deposit error")
@@ -313,13 +321,31 @@ func TestRunWorkflowDepositError(t *testing.T) {
 	}
 }
 
+func TestRunWorkflowPurchaseStatus(t *testing.T) {
+	for _, outcome := range []notify.Type{notify.Error, notify.Warning, notify.Success} {
+		t.Run(string(outcome), func(t *testing.T) {
+			cap := installSend(t, true)
+			saved := installUndelivered(t)
+			f := newFake()
+			f.buyOutcome = outcome
+			got := RunWorkflow(time.Now(), f)
+			if got.Failed != (outcome == notify.Error) || !got.Notified || len(*saved) != 0 {
+				t.Errorf("result = %+v, saved=%d", got, len(*saved))
+			}
+			if f.buy != 1 || f.checkWinning != 1 || f.aggregate != 1 || cap.calls != 1 || len(cap.payloads) != 2 || cap.payloads[1].Title != "주간 결산" {
+				t.Errorf("expected one purchase, settlement and delivery: %+v, %+v", f, cap)
+			}
+		})
+	}
+}
+
 func TestRunWorkflowSendFails(t *testing.T) {
 	installSend(t, false)
 	f := newFake()
 	f.loginErr = errors.New("login error")
 
-	if RunWorkflow(time.Now(), f) {
-		t.Error("expected false when SendCombined fails")
+	if got := RunWorkflow(time.Now(), f); !got.Failed || got.Notified {
+		t.Errorf("want both failures, got %+v", got)
 	}
 }
 
@@ -342,8 +368,8 @@ func TestRunWorkflowSavesUndeliveredOnSendFailure(t *testing.T) {
 	now := time.Date(2026, 10, 12, 1, 0, 0, 0, time.UTC)
 	f := newFake()
 	f.depositErr = errors.New("deposit lookup failed")
-	if RunWorkflow(now, f) {
-		t.Error("RunWorkflow = true, want false even though the message is in the gist")
+	if got := RunWorkflow(now, f); !got.Failed || got.Notified {
+		t.Errorf("saving a copy cannot clear either failure: %+v", got)
 	}
 	if cap.calls != 1 || len(cap.payloads) != 2 {
 		t.Fatalf("expected one send with the deposit error and settlement, got %+v", cap)
@@ -375,8 +401,8 @@ func TestRunWorkflowUndeliveredLocalRun(t *testing.T) {
 func TestRunWorkflowNoUndeliveredOnSuccess(t *testing.T) {
 	installSend(t, true)
 	saved := installUndelivered(t)
-	if !RunWorkflow(time.Now(), newFake()) {
-		t.Error("RunWorkflow = false, want true")
+	if got := RunWorkflow(time.Now(), newFake()); got.Failed || !got.Notified {
+		t.Errorf("unexpected result %+v", got)
 	}
 	if len(*saved) != 0 {
 		t.Errorf("saveUndelivered calls = %d, want 0", len(*saved))

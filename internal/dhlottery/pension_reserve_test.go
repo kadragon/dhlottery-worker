@@ -54,6 +54,7 @@ type pensionScenario struct {
 	dup      string
 	add      string
 	firstErr error
+	addErr   error
 }
 
 func pensionClient(t *testing.T, s pensionScenario) (*httpclient.Client, map[string]url.Values, *testutil.StubDoer) {
@@ -80,6 +81,9 @@ func pensionClient(t *testing.T, s pensionScenario) (*httpclient.Client, map[str
 			return encResp(t, s.dup), nil
 		case strings.Contains(r.URL, "addMyReserve.do"):
 			recordDecrypted(t, r, "addMyReserve", decrypted)
+			if s.addErr != nil {
+				return testutil.StubResponse{}, s.addErr
+			}
 			return encResp(t, s.add), nil
 		}
 		return testutil.StubResponse{}, fmt.Errorf("unexpected %s", r.URL)
@@ -327,6 +331,36 @@ func TestPensionReserveIncompleteDuplicateCheck(t *testing.T) {
 			}
 			assertNotReserved(t, spent, col, reserveFailure("연금복권 중복 예약 확인에 실패했습니다. 예약 내역을 확인해주세요.",
 				notify.KV{Key: "대상회차", Value: "304회"}))
+		})
+	}
+}
+
+func TestPensionUnconfirmedSubmission(t *testing.T) {
+	for name, tc := range map[string]struct {
+		body string
+		err  error
+	}{
+		"transport":     {err: errors.New("connection lost")},
+		"malformed":     {body: "{"},
+		"missing code":  {body: "{}"},
+		"blank code":    {body: `{"resultCode":" "}`},
+		"missing order": {body: `{"resultCode":"100","reserveOrderNo":" "}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client, _, stub := pensionClient(t, pensionScenario{
+				deposit: `{"resultCode":"100","deposit":"10000"}`,
+				dup:     `{"resultCode":"100","doubleRound":[]}`,
+				add:     tc.body, addErr: tc.err,
+			})
+			col := &notify.Collector{}
+			spent := reservePensionNextWeek(client, col)
+			got := col.Payloads()
+			if spent != 0 || len(got) != 1 || got[0].Type != notify.Error || !strings.Contains(got[0].Message, "예약 내역") || !strings.Contains(got[0].Message, "304") {
+				t.Errorf("spent = %d, payloads = %+v", spent, got)
+			}
+			if len(stub.Requests) != 6 || !strings.Contains(stub.Requests[5].URL, "addMyReserve") {
+				t.Errorf("want one final submission, got %d requests", len(stub.Requests))
+			}
 		})
 	}
 }

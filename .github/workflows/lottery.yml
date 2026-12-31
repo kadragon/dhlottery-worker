@@ -7,6 +7,11 @@ on:
     - cron: "0 1 * * 1"
   workflow_dispatch: # Allow manual trigger for testing
 
+# All refs and both triggers share the same purchasing account.
+concurrency:
+  group: lottery-purchases
+  cancel-in-progress: false
+
 jobs:
   run-lottery:
     permissions:
