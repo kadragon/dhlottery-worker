@@ -125,10 +125,20 @@ func checkLottoRound(client *httpclient.Client, now time.Time, round int) (dupli
 		return false, false
 	}
 	for _, row := range rows {
-		if row == nil || row.LtEpsd <= 0 || (row.LtGdsCd != "LO40" && row.LtGdsCd != "LP72") {
+		if row == nil {
 			return false, false
 		}
-		if row.LtGdsCd == "LO40" && row.LtEpsd == round {
+		product := strings.TrimSpace(row.LtGdsCd)
+		if product == "" {
+			return false, false
+		}
+		if !strings.EqualFold(product, "LO40") {
+			continue
+		}
+		if row.LtEpsd <= 0 {
+			return false, false
+		}
+		if row.LtEpsd == round {
 			return true, true
 		}
 	}

@@ -15,6 +15,8 @@ import (
 	"github.com/kadragon/dhlottery-worker/internal/testutil"
 )
 
+const wantSettlementTitle = "주간 결산"
+
 type fakeClient struct {
 	loginErr     error
 	depositOK    bool
@@ -137,7 +139,7 @@ func TestRunWorkflowComplete(t *testing.T) {
 		t.Errorf("SendCombined calls = %d, want 1", cap.calls)
 	}
 	last := cap.payloads[len(cap.payloads)-1]
-	if last.Title != "주간 결산" {
+	if last.Title != wantSettlementTitle {
 		t.Errorf("last payload title = %q, want 주간 결산", last.Title)
 	}
 }
@@ -316,7 +318,7 @@ func TestRunWorkflowDepositError(t *testing.T) {
 		t.Errorf("payload message = %q", cap.payloads[0].Message)
 	}
 	// Settlement is added last; the deposit error stays at index 0.
-	if last := cap.payloads[len(cap.payloads)-1]; last.Title != "주간 결산" {
+	if last := cap.payloads[len(cap.payloads)-1]; last.Title != wantSettlementTitle {
 		t.Errorf("last payload title = %q, want 주간 결산", last.Title)
 	}
 }
@@ -332,7 +334,7 @@ func TestRunWorkflowPurchaseStatus(t *testing.T) {
 			if got.Failed != (outcome == notify.Error) || !got.Notified || len(*saved) != 0 {
 				t.Errorf("result = %+v, saved=%d", got, len(*saved))
 			}
-			if f.buy != 1 || f.checkWinning != 1 || f.aggregate != 1 || cap.calls != 1 || len(cap.payloads) != 2 || cap.payloads[1].Title != "주간 결산" {
+			if f.buy != 1 || f.checkWinning != 1 || f.aggregate != 1 || cap.calls != 1 || len(cap.payloads) != 2 || cap.payloads[1].Title != wantSettlementTitle {
 				t.Errorf("expected one purchase, settlement and delivery: %+v, %+v", f, cap)
 			}
 		})

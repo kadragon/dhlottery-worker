@@ -56,7 +56,7 @@ func (w ledgerWindow) requestPage(client *httpclient.Client, page int) (*httpcli
 // data.total and data.list even for a window without rows, so page tells a
 // missing one (nil) from an empty ledger.
 type ledgerResponse struct {
-	ResultCode json.RawMessage `json:"resultCode"`
+	ResultCode *json.RawMessage `json:"resultCode"`
 	Data       struct {
 		Total *int         `json:"total"`
 		List  []*ledgerRow `json:"list"`
@@ -490,7 +490,7 @@ func (w ledgerWindow) fetchPage(client *httpclient.Client, page int, willRetry b
 	}
 	// An error envelope can also contain an empty list. The observed
 	// successful ledger response has a null resultCode.
-	if w.beforePurchase && len(data.ResultCode) != 0 && string(data.ResultCode) != "null" {
+	if w.beforePurchase && data.ResultCode != nil {
 		logFailure(false, logger.Fields{logger.FieldError: "unexpected ledger result code"})
 		return ledgerPage{}, false, false
 	}

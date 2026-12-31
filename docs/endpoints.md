@@ -50,7 +50,7 @@ Both require `Origin`, `Referer`, `X-Requested-With` headers.
 Before the handshake, read the paginated ledger described below from seven days
 before today through today (KST). Match `ltGdsCd=LO40` and the current `ltEpsd`
 even for undrawn orders. Pension rows (`LP72`) are separate. An unreadable
-product or round, non-null result code or any inconsistent count blocks submission.
+product or lotto round, non-null result code or any inconsistent count blocks submission.
 The worker never retries either order POST (`execBuy.do` or `addMyReserve.do`).
 
 ## Charge Init (`internal/dhlottery/charge.go`)
