@@ -106,14 +106,16 @@ func executePurchase(client *httpclient.Client, readyIP string, roundNumber int,
 
 // Only the HTTP status and fixed labels are safe to send to Telegram.
 func submissionDetails(status int, unreadable bool) []notify.KV {
-	reason := "응답 정보 누락"
+	const incomplete = "응답 정보 누락"
+	const unreadableReply = "응답 읽기 실패"
+	reason := incomplete
 	switch {
 	case status == 0:
 		reason = "통신 오류"
 	case status != http.StatusOK:
 		reason = fmt.Sprintf("HTTP %d", status)
 	case unreadable:
-		reason = "응답 읽기 실패"
+		reason = unreadableReply
 	}
 	return []notify.KV{{Key: "원인", Value: reason}}
 }
