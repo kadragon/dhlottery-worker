@@ -149,7 +149,8 @@ func (c *Client) capture(cookie *http.Cookie) {
 }
 
 // Fetch performs a request, adding the User-Agent and stored cookies and
-// capturing Set-Cookie.
+// capturing Set-Cookie. If reading the body fails, only Status is returned
+// alongside the error.
 func (c *Client) Fetch(rawURL string, opts RequestOptions) (*Response, error) {
 	method := opts.Method
 	if method == "" {
@@ -185,7 +186,7 @@ func (c *Client) Fetch(rawURL string, opts RequestOptions) (*Response, error) {
 
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, err
+		return &Response{Status: resp.StatusCode}, err
 	}
 
 	return &Response{

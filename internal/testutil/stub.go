@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"testing/iotest"
 )
 
 // RecordedRequest is a captured outbound request.
@@ -19,9 +20,10 @@ type RecordedRequest struct {
 
 // StubResponse is a canned response. Header may be nil.
 type StubResponse struct {
-	Status int
-	Header http.Header
-	Body   string
+	ReadErr error
+	Status  int
+	Header  http.Header
+	Body    string
 }
 
 // StubDoer records requests and produces responses via Handler. The handler
@@ -55,11 +57,15 @@ func (d *StubDoer) Do(req *http.Request) (*http.Response, error) {
 	if header == nil {
 		header = http.Header{}
 	}
+	var reader io.Reader = strings.NewReader(resp.Body)
+	if resp.ReadErr != nil {
+		reader = iotest.ErrReader(resp.ReadErr)
+	}
 	return &http.Response{
 		StatusCode: resp.Status,
 		Status:     fmt.Sprintf("%d %s", resp.Status, http.StatusText(resp.Status)),
 		Header:     header,
-		Body:       io.NopCloser(strings.NewReader(resp.Body)),
+		Body:       io.NopCloser(reader),
 	}, nil
 }
 

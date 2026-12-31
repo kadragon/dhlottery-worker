@@ -217,19 +217,26 @@ func TestPurchaseUnconfirmedResult(t *testing.T) {
 	for name, tc := range map[string]struct {
 		response testutil.StubResponse
 		err      error
+		want     string
 	}{
-		"transport": {err: errors.New("Network error")},
-		"server":    {response: testutil.StubResponse{Status: 502}},
-		"redirect":  {response: testutil.StubResponse{Status: 307}},
-		"malformed": {response: testutil.JSON("{")},
-		"missing":   {response: testutil.JSON(`{}`)},
-		"blank":     {response: testutil.JSON(`{"result":{"resultCode":" ","resultMsg":"Success"}}`)},
+		"transport":   {err: errors.New("PRIVATE connection lost"), want: "통신 오류"},
+		"server":      {response: testutil.StubResponse{Status: 502, Body: "PRIVATE"}, want: "HTTP 502"},
+		"redirect":    {response: testutil.StubResponse{Status: 307}, want: "HTTP 307"},
+		"read":        {response: testutil.StubResponse{Status: 200, ReadErr: errors.New("PRIVATE")}, want: "응답 읽기 실패"},
+		"server read": {response: testutil.StubResponse{Status: 503, ReadErr: errors.New("PRIVATE")}, want: "HTTP 503"},
+		"malformed":   {response: testutil.JSON("{PRIVATE"), want: "응답 읽기 실패"},
+		"missing":     {response: testutil.JSON(`{}`), want: "응답 정보 누락"},
+		"blank":       {response: testutil.JSON(`{"result":{"resultCode":" ","resultMsg":"PRIVATE"}}`), want: "응답 정보 누락"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			client, stub := buyClient(readyOK, tc.response, nil, tc.err)
 			col := &notify.Collector{}
 			spent := purchaseLottery(client, buyNow(t), col)
 			got := col.Payloads()
+			msg := notify.FormatCombined(got)
+			if !strings.Contains(msg, tc.want) || !strings.Contains(msg, "재실행하지 말고") || strings.Contains(msg, "PRIVATE") {
+				t.Errorf("Telegram = %q, want safe diagnostic %q and manual verification", msg, tc.want)
+			}
 			if spent != 0 || len(got) != 1 || got[0].Type != notify.Error ||
 				got[0].Title != "로또 구매 결과 확인 필요" || !strings.Contains(got[0].Message, "구매 내역") || !strings.Contains(got[0].Message, "1203") {
 				t.Errorf("spent = %d, payloads = %+v, want a request to verify the order", spent, got)
