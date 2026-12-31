@@ -5,6 +5,7 @@
 package workflow
 
 import (
+	"slices"
 	"time"
 
 	"github.com/kadragon/dhlottery-worker/internal/checkpoint"
@@ -50,10 +51,15 @@ func workflowError(err error) notify.Payload {
 	}
 }
 
-// RunWorkflow runs the full pipeline once and returns the result of the single
-// final Telegram delivery. If delivery is unconfirmed, try to save the
-// message in the secret gist and return false so GitHub flags the run.
-func RunWorkflow(now time.Time, client Client) bool {
+// Result separates errors reported by the workflow from delivery of its report.
+// Warning-only skips (such as an existing order) are not failures.
+type Result struct {
+	Failed   bool
+	Notified bool
+}
+
+// RunWorkflow completes all applicable steps and sends one combined message.
+func RunWorkflow(now time.Time, client Client) Result {
 	collector := client.Collector()
 
 	if err := client.Login(); err != nil {
@@ -79,11 +85,12 @@ func RunWorkflow(now time.Time, client Client) bool {
 
 	// Always non-empty here: a login error or the settlement payload was added.
 	payloads := collector.Payloads()
-	if SendCombined(payloads) {
-		return true
+	failed := slices.ContainsFunc(payloads, func(p notify.Payload) bool { return p.Type == notify.Error })
+	notified := SendCombined(payloads)
+	if !notified {
+		saveUndelivered(undeliveredContent(now, payloads))
 	}
-	saveUndelivered(undeliveredContent(now, payloads))
-	return false
+	return Result{Failed: failed, Notified: notified}
 }
 
 // undeliveredContent is the gist copy of a notification Telegram failed to

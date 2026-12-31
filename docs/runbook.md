@@ -54,15 +54,31 @@ Note: there is no built-in `.env` loader. Export the variables in your shell
 2. Create a PAT with only the `gist` scope.
 3. Add repo secrets `GIST_TOKEN` (the PAT) and `GIST_ID` (the gist ID from its URL).
 
+## Purchase safety
+
+The scheduled and manual triggers share one concurrency group across refs. An
+active run finishes before another starts. This does not serialize local runs,
+forks, older workflow revisions or purchases made directly on the site.
+
+The worker checks pension reservations and the recent lotto order ledger before
+submission. An existing order skips the corresponding product. An inconclusive
+lookup blocks that submission. Neither check atomically claims a round, and an
+accepted order may take time to appear. The optional ledger checkpoint only
+covers settled history and cannot lock a round.
+
+**Do not rerun an unconfirmed submission.** Check both order histories on the site.
+A timeout, unreadable response or failed notification can follow a successful
+purchase. The settlement includes only confirmed spending from this run.
+
 ## Exit Codes
 
 `cmd/worker` exits with:
 
 | Code | Meaning |
 |------|---------|
-| `0` | Workflow ran; notification sent (or nothing to notify) |
-| `2` | Workflow ran but Telegram delivery was not confirmed. With both gist settings, the worker attempts to save `undelivered-notification.md`. |
-| `1` | Fatal error before the workflow could complete (e.g. missing env) |
+| `0` | Notification confirmed and no error reported. Warning-only skips are allowed. |
+| `2` | Telegram delivery was not confirmed, even if the workflow also reported an error. With both gist settings, the worker attempts to save `undelivered-notification.md`. |
+| `1` | Invalid environment or a reported error (including login, deposit lookup, purchase or reservation) with confirmed delivery in the latter case. |
 
 ## Common Failures
 

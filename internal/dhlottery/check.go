@@ -1,6 +1,7 @@
 package dhlottery
 
 import (
+	"encoding/json"
 	"math"
 	"net/url"
 	"slices"
@@ -25,8 +26,9 @@ const winningLedgerURL = "https://www.dhlottery.co.kr/mypage/selectMyLotteryledg
 // ledgerWindow is the order-date span of one ledger query, as requested and
 // logged (YYYYMMDD), with its page size.
 type ledgerWindow struct {
-	strDt, endDt string
-	perPage      int
+	strDt, endDt   string
+	perPage        int
+	beforePurchase bool
 }
 
 // fields adds the window to the fields of a log entry about it.
@@ -54,7 +56,8 @@ func (w ledgerWindow) requestPage(client *httpclient.Client, page int) (*httpcli
 // data.total and data.list even for a window without rows, so page tells a
 // missing one (nil) from an empty ledger.
 type ledgerResponse struct {
-	Data struct {
+	ResultCode *json.RawMessage `json:"resultCode"`
+	Data       struct {
 		Total *int         `json:"total"`
 		List  []*ledgerRow `json:"list"`
 	} `json:"data"`
@@ -76,6 +79,7 @@ type ledgerPage struct {
 
 // ledgerRow is one purchase/winning record. A null ltWnAmt or wnRnk reads as 0.
 type ledgerRow struct {
+	LtGdsCd   string `json:"ltGdsCd"`
 	LtGdsNm   string `json:"ltGdsNm"`
 	LtEpsd    int    `json:"ltEpsd"`
 	LtWnAmt   int    `json:"ltWnAmt"`
@@ -348,6 +352,11 @@ func sumRange(client *httpclient.Client, start, end string, purchase, winning in
 // zero total once rows were read, or an empty page before total rows arrived). A partial read is never returned as complete.
 func fetchLedgerRows(client *httpclient.Client, start, end string, perPage int) (all []*ledgerRow, ok bool) {
 	w := ledgerWindow{strDt: compactYmd(start), endDt: compactYmd(end), perPage: perPage}
+	return w.fetchRows(client)
+}
+
+// A count anomaly tolerated for reporting cannot clear a round for purchase.
+func (w ledgerWindow) fetchRows(client *httpclient.Client) (all []*ledgerRow, ok bool) {
 	var total int
 	for page := 1; page <= ledgerMaxPages; page++ {
 		p, fetchOK := w.fetchPageWithRetry(client, page)
@@ -355,7 +364,10 @@ func fetchLedgerRows(client *httpclient.Client, start, end string, perPage int) 
 			return nil, false
 		}
 		if page > 1 && p.Total != total {
-			w.logTotalAnomaly(false, "total_changed", page, p, len(all))
+			w.logTotalAnomaly(w.beforePurchase, "total_changed", page, p, len(all))
+			if w.beforePurchase {
+				return nil, false
+			}
 		}
 		total = p.Total // later checks follow the server's latest count
 		if len(p.List) == 0 && len(all) < total {
@@ -364,7 +376,10 @@ func fetchLedgerRows(client *httpclient.Client, start, end string, perPage int) 
 		}
 		all = append(all, p.List...)
 		if total > 0 && len(all) > total {
-			w.logTotalAnomaly(false, "rows_exceed_total", page, p, len(all))
+			w.logTotalAnomaly(w.beforePurchase, "rows_exceed_total", page, p, len(all))
+			if w.beforePurchase {
+				return nil, false
+			}
 		}
 		if len(all) >= total {
 			return all, true
@@ -471,6 +486,12 @@ func (w ledgerWindow) fetchPage(client *httpclient.Client, page int, willRetry b
 	var data ledgerResponse
 	if err := resp.JSON(&data); err != nil {
 		logFailure(false, logger.Fields{logger.FieldError: err.Error()})
+		return ledgerPage{}, false, false
+	}
+	// An error envelope can also contain an empty list. The observed
+	// successful ledger response has a null resultCode.
+	if w.beforePurchase && data.ResultCode != nil {
+		logFailure(false, logger.Fields{logger.FieldError: "unexpected ledger result code"})
 		return ledgerPage{}, false, false
 	}
 	p, ok = data.page()

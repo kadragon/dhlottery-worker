@@ -110,8 +110,43 @@ func formatDateWithSlashes(date string) string {
 	return strings.ReplaceAll(date, "-", "/")
 }
 
+// checkLottoRound checks the full weekly sales window, including orders
+// placed before Monday. Only a complete, readable ledger can clear the round.
+func checkLottoRound(client *httpclient.Client, now time.Time, round int) (duplicate, ok bool) {
+	today := datekst.FormatKstYmd(now)
+	w := ledgerWindow{
+		strDt:          compactYmd(datekst.AddDaysToYmd(today, -7)),
+		endDt:          compactYmd(today),
+		perPage:        50,
+		beforePurchase: true,
+	}
+	rows, ok := w.fetchRows(client)
+	if !ok {
+		return false, false
+	}
+	for _, row := range rows {
+		if row == nil {
+			return false, false
+		}
+		product := strings.TrimSpace(row.LtGdsCd)
+		if product == "" {
+			return false, false
+		}
+		if !strings.EqualFold(product, "LO40") {
+			continue
+		}
+		if row.LtEpsd <= 0 {
+			return false, false
+		}
+		if row.LtEpsd == round {
+			return true, true
+		}
+	}
+	return false, true
+}
+
 // purchaseLottery buys 5 auto-pick games for the first draw on or after now and
-// returns the KRW spent: 0 when nothing was bought. It never returns an error;
+// returns only confirmed spending. It never returns an error;
 // success and failure are reported via a notification.
 func purchaseLottery(client *httpclient.Client, now time.Time, collector *notify.Collector) int {
 	info, err := getAccountInfo(client)
@@ -120,25 +155,40 @@ func purchaseLottery(client *httpclient.Client, now time.Time, collector *notify
 	}
 	roundNumber := info.CurrentRound
 
+	duplicate, ok := checkLottoRound(client, now, roundNumber)
+	if !ok {
+		collector.Add(notify.Payload{
+			Type:    notify.Error,
+			Title:   titleBuyFail,
+			Message: fmt.Sprintf("%d회 구매 내역을 확인할 수 없어 로또 구매를 중단했습니다.", roundNumber),
+		})
+		return 0
+	}
+	if duplicate {
+		collector.Add(notify.Payload{
+			Type:    notify.Warning,
+			Title:   "로또 구매 건너뜀",
+			Message: fmt.Sprintf("%d회 로또 구매 내역이 있어 추가 구매를 건너뜁니다.", roundNumber),
+		})
+		return 0
+	}
+
 	readyIP, err := preparePurchase(client)
 	if err != nil {
 		return purchaseFailure(err, collector)
 	}
 
 	result, err := executePurchase(client, readyIP, roundNumber, now)
-	if err != nil {
-		return purchaseFailure(err, collector)
+	if err != nil || strings.TrimSpace(result.Result.ResultCode) == "" {
+		collector.Add(notify.Payload{
+			Type:    notify.Error,
+			Title:   "로또 구매 결과 확인 필요",
+			Message: fmt.Sprintf("%d회 로또 구매 결과가 불확실합니다. 재실행하지 말고 구매 내역을 확인해주세요.", roundNumber),
+		})
+		return 0
 	}
 
 	if result.Result.ResultCode != constants.PurchaseSuccessCode {
-		if strings.TrimSpace(result.Result.ResultCode) == "" {
-			collector.Add(notify.Payload{
-				Type:    notify.Error,
-				Title:   "로또 구매 결과 확인 필요",
-				Message: "구매 결과를 확인할 수 없습니다. 다시 구매하기 전에 구매 내역을 확인해주세요.",
-			})
-			return 0
-		}
 		collector.Add(notify.Payload{
 			Type:    notify.Error,
 			Title:   titleBuyFail,

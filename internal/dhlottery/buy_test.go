@@ -30,6 +30,8 @@ func buyHandler(ready, exec testutil.StubResponse, readyErr, execErr error) func
 			return testutil.JSON(roundJSON1203), nil
 		case strings.Contains(r.URL, "selectUserMndp"):
 			return testutil.JSON(balanceJSON(50000)), nil
+		case strings.HasPrefix(r.URL, winningLedgerURL):
+			return testutil.JSON(`{"resultCode":null,"data":{"total":0,"list":[]}}`), nil
 		case strings.Contains(r.URL, "egovUserReadySocket"):
 			if readyErr != nil {
 				return testutil.StubResponse{}, readyErr
@@ -96,13 +98,6 @@ func TestPurchaseReadyFailure(t *testing.T) {
 	col := &notify.Collector{}
 	spent := purchaseLottery(client, buyNow(t), col)
 	assertBuyFailed(t, spent, col, "구매 중 오류가 발생했습니다: Purchase ready failed: 500")
-}
-
-func TestPurchaseExecutionFailure(t *testing.T) {
-	client, _ := buyClient(readyOK, testutil.StubResponse{Status: 502}, nil, nil)
-	col := &notify.Collector{}
-	spent := purchaseLottery(client, buyNow(t), col)
-	assertBuyFailed(t, spent, col, "구매 중 오류가 발생했습니다: Purchase execution failed: 502")
 }
 
 func TestPurchaseSuccess(t *testing.T) {
@@ -204,22 +199,6 @@ func TestPurchaseNetworkErrorOnReady(t *testing.T) {
 	assertBuyFailed(t, spent, col, "구매 중 오류가 발생했습니다: Network error")
 }
 
-func TestPurchaseNetworkErrorOnExecution(t *testing.T) {
-	client, stub := buyClient(readyOK, execBuySuccess, nil, errors.New("Network error"))
-	col := &notify.Collector{}
-	spent := purchaseLottery(client, buyNow(t), col)
-	assertBuyFailed(t, spent, col, "구매 중 오류가 발생했습니다: Network error")
-	attempts := 0
-	for _, req := range stub.Requests {
-		if strings.Contains(req.URL, "execBuy") {
-			attempts++
-		}
-	}
-	if attempts != 1 {
-		t.Errorf("submitted %d orders after an ambiguous failure, want 1", attempts)
-	}
-}
-
 func TestPurchaseMissingReadyServer(t *testing.T) {
 	for _, body := range []string{`{}`, `{"ready_ip":null}`, `{"ready_ip":" "}`} {
 		t.Run(body, func(t *testing.T) {
@@ -235,15 +214,94 @@ func TestPurchaseMissingReadyServer(t *testing.T) {
 }
 
 func TestPurchaseUnconfirmedResult(t *testing.T) {
-	for _, body := range []string{`{}`, `{"result":{"resultCode":" ","resultMsg":"Success"}}`} {
-		t.Run(body, func(t *testing.T) {
-			client, _ := buyClient(readyOK, testutil.JSON(body), nil, nil)
+	for name, tc := range map[string]struct {
+		response testutil.StubResponse
+		err      error
+	}{
+		"transport": {err: errors.New("Network error")},
+		"server":    {response: testutil.StubResponse{Status: 502}},
+		"redirect":  {response: testutil.StubResponse{Status: 307}},
+		"malformed": {response: testutil.JSON("{")},
+		"missing":   {response: testutil.JSON(`{}`)},
+		"blank":     {response: testutil.JSON(`{"result":{"resultCode":" ","resultMsg":"Success"}}`)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client, stub := buyClient(readyOK, tc.response, nil, tc.err)
 			col := &notify.Collector{}
 			spent := purchaseLottery(client, buyNow(t), col)
 			got := col.Payloads()
 			if spent != 0 || len(got) != 1 || got[0].Type != notify.Error ||
-				got[0].Title != "로또 구매 결과 확인 필요" || !strings.Contains(got[0].Message, "구매 내역") {
+				got[0].Title != "로또 구매 결과 확인 필요" || !strings.Contains(got[0].Message, "구매 내역") || !strings.Contains(got[0].Message, "1203") {
 				t.Errorf("spent = %d, payloads = %+v, want a request to verify the order", spent, got)
+			}
+			if len(stub.Requests) != 5 || !strings.Contains(stub.Requests[4].URL, "execBuy") {
+				t.Errorf("want exactly one submission as the final request, got %d requests", len(stub.Requests))
+			}
+		})
+	}
+}
+
+func TestPurchaseLedgerGuard(t *testing.T) {
+	const prior = `{"ltGdsCd":"LO40","ltEpsd":1202}`
+	const other = `{"ltGdsCd":"LP72","ltEpsd":1203}`
+	const same = `{"ltGdsCd":"LO40","ltEpsd":1203,"ltWnAmt":null,"prchsQty":1}`
+	page := func(total int, rows ...string) string {
+		return fmt.Sprintf(`{"data":{"total":%d,"list":[%s]}}`, total, strings.Join(rows, ","))
+	}
+	for name, tc := range map[string]struct {
+		pages []string
+		want  notify.Type
+	}{
+		"existing order":        {[]string{page(1, same)}, notify.Warning},
+		"later page":            {[]string{page(2, prior), page(2, same)}, notify.Warning},
+		"unrelated orders":      {[]string{page(2, other), page(2, prior)}, notify.Success},
+		"pension without round": {[]string{page(1, `{"ltGdsCd":"LP72"}`)}, notify.Success},
+		"other product":         {[]string{page(1, `{"ltGdsCd":"SYNTHETIC","ltEpsd":1203}`)}, notify.Success},
+		"blank product":         {[]string{page(1, `{"ltGdsCd":" ","ltEpsd":1203}`)}, notify.Error},
+		"padded product":        {[]string{page(1, `{"ltGdsCd":" LO40 ","ltEpsd":1203}`)}, notify.Warning},
+		"broken response":       {[]string{"{"}, notify.Error},
+		"missing list":          {[]string{`{"data":{"total":0}}`}, notify.Error},
+		"error with empty data": {[]string{`{"resultCode":"E001","data":{"total":0,"list":[]}}`}, notify.Error},
+		"missing product":       {[]string{page(1, `{"ltEpsd":1203}`)}, notify.Error},
+		"missing round":         {[]string{page(1, `{"ltGdsCd":"LO40"}`)}, notify.Error},
+		"null row":              {[]string{page(1, "null")}, notify.Error},
+		"incomplete":            {[]string{page(2, prior), page(2)}, notify.Error},
+		"changing total":        {[]string{page(3, prior), page(2, other)}, notify.Error},
+		"excess rows":           {[]string{page(1, prior, other)}, notify.Error},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client, stub := buyClient(readyOK, execBuySuccess, nil, nil)
+			next := stub.Handler
+			pages := 0
+			stub.Handler = func(i int, req testutil.RecordedRequest) (testutil.StubResponse, error) {
+				if !strings.HasPrefix(req.URL, winningLedgerURL) {
+					return next(i, req)
+				}
+				u, err := url.Parse(req.URL)
+				if err != nil {
+					t.Fatal(err)
+				}
+				q := u.Query()
+				if q.Get("srchStrDt") != "20260504" || q.Get("srchEndDt") != "20260511" || q.Get("pageNum") != fmt.Sprint(pages+1) || pages >= len(tc.pages) {
+					t.Fatalf("unexpected ledger request %s", req.URL)
+				}
+				pages++
+				return testutil.JSON(tc.pages[pages-1]), nil
+			}
+			col := &notify.Collector{}
+			spent := purchaseLottery(client, buyNow(t), col)
+			got := col.Payloads()
+			if pages != len(tc.pages) || len(got) != 1 || got[0].Type != tc.want {
+				t.Fatalf("pages = %d, payloads = %+v", pages, got)
+			}
+			_, ready := findRequest(stub, "egovUserReadySocket")
+			_, sent := findRequest(stub, "execBuy")
+			if tc.want == notify.Success {
+				if !sent || spent != 5000 {
+					t.Errorf("clear round blocked: spent=%d", spent)
+				}
+			} else if ready || sent || spent != 0 || !strings.Contains(got[0].Message, "1203") {
+				t.Errorf("unsafe or unclear skip: spent=%d, requests=%d, payload=%+v", spent, len(stub.Requests), got)
 			}
 		})
 	}

@@ -293,9 +293,18 @@ func checkForDuplicates(client *httpclient.Client, ri roundInfo, deposit int) er
 // submitReservation places the reserve and returns its order number.
 func submitReservation(client *httpclient.Client, ri roundInfo, deposit int) (orderNo string, err error) {
 	var data elAddMyReserveResponse
-	if err := postEncrypted(client, addMyReserveURL, buildReserveFormPayload(ri, deposit, ri.nextDrawDateDot), ri.nextRound,
-		"연금복권 예약 요청에 실패했습니다", &data); err != nil {
+	err = postEncrypted(client, addMyReserveURL, buildReserveFormPayload(ri, deposit, ri.nextDrawDateDot), ri.nextRound,
+		"연금복권 예약 요청에 실패했습니다", &data)
+	var refusal *reserveStop
+	if errors.As(err, &refusal) && strings.TrimSpace(data.ResultCode) != "" {
 		return "", err
+	}
+	if err != nil || strings.TrimSpace(data.ReserveOrderNo) == "" {
+		return "", &reserveStop{notify.Payload{
+			Type:    notify.Error,
+			Title:   "연금복권 예약 결과 확인 필요",
+			Message: fmt.Sprintf("%d회 연금복권 예약 결과가 불확실합니다. 재실행하지 말고 예약 내역을 확인해주세요.", ri.nextRound),
+		}}
 	}
 	return data.ReserveOrderNo, nil
 }
@@ -322,8 +331,7 @@ func reserveNextRound(client *httpclient.Client) (targetRound int, orderNo strin
 }
 
 // reservePensionNextWeek reserves next week's pension 720+ ticket and returns
-// the KRW spent in this run: 0 on failure and when the round was already
-// reserved. It never returns an error; every result is reported via exactly one
+// only the KRW confirmed spent in this run. It never returns an error; every result is reported via exactly one
 // notification.
 func reservePensionNextWeek(client *httpclient.Client, collector *notify.Collector) int {
 	targetRound, orderNo, err := reserveNextRound(client)
@@ -344,7 +352,7 @@ func reservePensionNextWeek(client *httpclient.Client, collector *notify.Collect
 	return constants.PensionReserveCost
 }
 
-// reserveErrorPayload is the notification for a reserve that was not placed.
+// reserveErrorPayload is the notification for a skipped, rejected or unconfirmed reserve.
 func reserveErrorPayload(err error, targetRound int) notify.Payload {
 	var stop *reserveStop
 	if errors.As(err, &stop) {
