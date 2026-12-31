@@ -49,12 +49,13 @@ func recordDecrypted(t *testing.T, r testutil.RecordedRequest, key string, into 
 }
 
 type pensionScenario struct {
-	round    string // roundRemainTime.do body; "" means the usual round 303
-	deposit  string
-	dup      string
-	add      string
-	firstErr error
-	addErr   error
+	round       string // roundRemainTime.do body; "" means the usual round 303
+	deposit     string
+	dup         string
+	add         string
+	firstErr    error
+	addErr      error
+	addResponse *testutil.StubResponse
 }
 
 func pensionClient(t *testing.T, s pensionScenario) (*httpclient.Client, map[string]url.Values, *testutil.StubDoer) {
@@ -83,6 +84,9 @@ func pensionClient(t *testing.T, s pensionScenario) (*httpclient.Client, map[str
 			recordDecrypted(t, r, "addMyReserve", decrypted)
 			if s.addErr != nil {
 				return testutil.StubResponse{}, s.addErr
+			}
+			if s.addResponse != nil {
+				return *s.addResponse, nil
 			}
 			return encResp(t, s.add), nil
 		}
@@ -337,24 +341,35 @@ func TestPensionReserveIncompleteDuplicateCheck(t *testing.T) {
 
 func TestPensionUnconfirmedSubmission(t *testing.T) {
 	for name, tc := range map[string]struct {
-		body string
-		err  error
+		body     string
+		response *testutil.StubResponse
+		err      error
+		want     string
 	}{
-		"transport":     {err: errors.New("connection lost")},
-		"malformed":     {body: "{"},
-		"missing code":  {body: "{}"},
-		"blank code":    {body: `{"resultCode":" "}`},
-		"missing order": {body: `{"resultCode":"100","reserveOrderNo":" "}`},
+		"transport":        {err: errors.New("PRIVATE connection lost"), want: "통신 오류"},
+		"server":           {response: &testutil.StubResponse{Status: 502, Body: "PRIVATE"}, want: "HTTP 502"},
+		"redirect":         {response: &testutil.StubResponse{Status: 307}, want: "HTTP 307"},
+		"read":             {response: &testutil.StubResponse{Status: 200, ReadErr: errors.New("PRIVATE")}, want: "응답 읽기 실패"},
+		"server read":      {response: &testutil.StubResponse{Status: 503, ReadErr: errors.New("PRIVATE")}, want: "HTTP 503"},
+		"malformed":        {body: "{PRIVATE", want: "응답 읽기 실패"},
+		"missing envelope": {response: &testutil.StubResponse{Status: 200, Body: "{}"}, want: "응답 정보 누락"},
+		"missing code":     {body: "{}", want: "응답 정보 누락"},
+		"blank code":       {body: `{"resultCode":" ","resultMsg":"PRIVATE","reserveOrderNo":"PRIVATE"}`, want: "응답 정보 누락"},
+		"missing order":    {body: `{"resultCode":"100","reserveOrderNo":" "}`, want: "응답 정보 누락"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			client, _, stub := pensionClient(t, pensionScenario{
 				deposit: `{"resultCode":"100","deposit":"10000"}`,
 				dup:     `{"resultCode":"100","doubleRound":[]}`,
-				add:     tc.body, addErr: tc.err,
+				add:     tc.body, addErr: tc.err, addResponse: tc.response,
 			})
 			col := &notify.Collector{}
 			spent := reservePensionNextWeek(client, col)
 			got := col.Payloads()
+			msg := notify.FormatCombined(got)
+			if !strings.Contains(msg, tc.want) || !strings.Contains(msg, "재실행하지 말고") || strings.Contains(msg, "PRIVATE") {
+				t.Errorf("Telegram = %q, want safe diagnostic %q and manual verification", msg, tc.want)
+			}
 			if spent != 0 || len(got) != 1 || got[0].Type != notify.Error || !strings.Contains(got[0].Message, "예약 내역") || !strings.Contains(got[0].Message, "304") {
 				t.Errorf("spent = %d, payloads = %+v", spent, got)
 			}

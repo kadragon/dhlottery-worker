@@ -177,14 +177,14 @@ func fetchRoundRemainTime(client *httpclient.Client) (roundInfo, error) {
 // decodes the answer into out. An answer whose resultCode is not success is
 // returned as a reserveStop that starts with refusal, so on a nil error out
 // always holds a successful answer.
-func postEncrypted(client *httpclient.Client, endpoint, plainForm string, targetRound int, refusal string, out elAnswer) error {
+func postEncrypted(client *httpclient.Client, endpoint, plainForm string, targetRound int, refusal string, out elAnswer) (status int, err error) {
 	sessionID, err := getSessionID(client)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	encryptedQ, err := EncryptElQ(plainForm, sessionID)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	resp, err := client.Fetch(endpoint, httpclient.RequestOptions{
@@ -192,38 +192,41 @@ func postEncrypted(client *httpclient.Client, endpoint, plainForm string, target
 		Headers: elAjaxHeaders(),
 		Body:    url.Values{"q": {encryptedQ}}.Encode(),
 	})
+	if resp != nil {
+		status = resp.Status
+	}
 	if err != nil {
-		return err
+		return status, err
 	}
 	if resp.Status != 200 {
-		return dherr.New(fmt.Sprintf("EL API request failed: HTTP %d", resp.Status), "PENSION_API_FAILED")
+		return status, dherr.New(fmt.Sprintf("EL API request failed: HTTP %d", resp.Status), "PENSION_API_FAILED")
 	}
 
 	var enc elEncryptedResponse
 	if err := resp.JSON(&enc); err != nil {
-		return err
+		return status, err
 	}
 	if enc.Q == "" {
-		return dherr.New("EL API response is missing q payload", "PENSION_API_INVALID_RESPONSE")
+		return status, dherr.New("EL API response is missing q payload", "PENSION_API_INVALID_RESPONSE")
 	}
 
 	decrypted, err := DecryptElQ(enc.Q, sessionID)
 	if err != nil {
-		return err
+		return status, err
 	}
 	if err := json.Unmarshal([]byte(decrypted), out); err != nil {
-		return err
+		return status, err
 	}
 	if result := out.result(); result.ResultCode != elSuccessCode {
-		return refused(refusal, result, targetRound)
+		return status, refused(refusal, result, targetRound)
 	}
-	return nil
+	return status, nil
 }
 
 // verifyDeposit returns the deposit once it covers the reserve.
 func verifyDeposit(client *httpclient.Client, targetRound int) (int, error) {
 	var data elDepositResponse
-	if err := postEncrypted(client, checkDepositURL, frmAutoSerialized, targetRound,
+	if _, err := postEncrypted(client, checkDepositURL, frmAutoSerialized, targetRound,
 		"연금복권 예치금 조회에 실패했습니다", &data); err != nil {
 		return 0, err
 	}
@@ -254,7 +257,7 @@ func verifyDeposit(client *httpclient.Client, targetRound int) (int, error) {
 // checkForDuplicates returns nil when the target round is still free to reserve.
 func checkForDuplicates(client *httpclient.Client, ri roundInfo, deposit int) error {
 	var data elCheckMyReserveResponse
-	if err := postEncrypted(client, checkMyReserveURL, buildReserveFormPayload(ri, deposit, ""), ri.nextRound,
+	if _, err := postEncrypted(client, checkMyReserveURL, buildReserveFormPayload(ri, deposit, ""), ri.nextRound,
 		"연금복권 중복 예약 확인에 실패했습니다", &data); err != nil {
 		return err
 	}
@@ -293,16 +296,18 @@ func checkForDuplicates(client *httpclient.Client, ri roundInfo, deposit int) er
 // submitReservation places the reserve and returns its order number.
 func submitReservation(client *httpclient.Client, ri roundInfo, deposit int) (orderNo string, err error) {
 	var data elAddMyReserveResponse
-	err = postEncrypted(client, addMyReserveURL, buildReserveFormPayload(ri, deposit, ri.nextDrawDateDot), ri.nextRound,
+	status, err := postEncrypted(client, addMyReserveURL, buildReserveFormPayload(ri, deposit, ri.nextDrawDateDot), ri.nextRound,
 		"연금복권 예약 요청에 실패했습니다", &data)
 	var refusal *reserveStop
 	if errors.As(err, &refusal) && strings.TrimSpace(data.ResultCode) != "" {
 		return "", err
 	}
 	if err != nil || strings.TrimSpace(data.ReserveOrderNo) == "" {
+		unreadable := err != nil && refusal == nil && dherr.Code(err) != "PENSION_API_INVALID_RESPONSE"
 		return "", &reserveStop{notify.Payload{
 			Type:    notify.Error,
 			Title:   "연금복권 예약 결과 확인 필요",
+			Details: submissionDetails(status, unreadable),
 			Message: fmt.Sprintf("%d회 연금복권 예약 결과가 불확실합니다. 재실행하지 말고 예약 내역을 확인해주세요.", ri.nextRound),
 		}}
 	}

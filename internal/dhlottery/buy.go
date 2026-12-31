@@ -59,7 +59,7 @@ func preparePurchase(client *httpclient.Client) (readyIP string, err error) {
 	return ready.IP, nil
 }
 
-func executePurchase(client *httpclient.Client, readyIP string, roundNumber int, now time.Time) (purchaseResult, error) {
+func executePurchase(client *httpclient.Client, readyIP string, roundNumber int, now time.Time) (purchaseResult, int, error) {
 	var result purchaseResult
 
 	drawDate := datekst.NextSaturdayKst(now)
@@ -71,7 +71,7 @@ func executePurchase(client *httpclient.Client, readyIP string, roundNumber int,
 	}
 	gamesJSON, err := json.Marshal(games)
 	if err != nil {
-		return result, err
+		return result, 0, err
 	}
 
 	params := url.Values{}
@@ -94,16 +94,30 @@ func executePurchase(client *httpclient.Client, readyIP string, roundNumber int,
 		Headers: buyAjaxHeaders("application/x-www-form-urlencoded; charset=UTF-8"),
 		Body:    params.Encode(),
 	})
-	if err != nil {
-		return result, err
+	if resp == nil {
+		return result, 0, err
 	}
-	if resp.Status != 200 {
-		return result, dherr.New("Purchase execution failed: "+strconv.Itoa(resp.Status), "PURCHASE_EXECUTION_FAILED")
+	if err != nil || resp.Status != http.StatusOK {
+		return result, resp.Status, err
 	}
-	if err := resp.JSON(&result); err != nil {
-		return result, err
+	err = resp.JSON(&result)
+	return result, resp.Status, err
+}
+
+// Only the HTTP status and fixed labels are safe to send to Telegram.
+func submissionDetails(status int, unreadable bool) []notify.KV {
+	const incomplete = "응답 정보 누락"
+	const unreadableReply = "응답 읽기 실패"
+	reason := incomplete
+	switch {
+	case status == 0:
+		reason = "통신 오류"
+	case status != http.StatusOK:
+		reason = fmt.Sprintf("HTTP %d", status)
+	case unreadable:
+		reason = unreadableReply
 	}
-	return result, nil
+	return []notify.KV{{Key: "원인", Value: reason}}
 }
 
 func formatDateWithSlashes(date string) string {
@@ -178,11 +192,12 @@ func purchaseLottery(client *httpclient.Client, now time.Time, collector *notify
 		return purchaseFailure(err, collector)
 	}
 
-	result, err := executePurchase(client, readyIP, roundNumber, now)
-	if err != nil || strings.TrimSpace(result.Result.ResultCode) == "" {
+	result, status, err := executePurchase(client, readyIP, roundNumber, now)
+	if status != http.StatusOK || err != nil || strings.TrimSpace(result.Result.ResultCode) == "" {
 		collector.Add(notify.Payload{
 			Type:    notify.Error,
 			Title:   "로또 구매 결과 확인 필요",
+			Details: submissionDetails(status, err != nil),
 			Message: fmt.Sprintf("%d회 로또 구매 결과가 불확실합니다. 재실행하지 말고 구매 내역을 확인해주세요.", roundNumber),
 		})
 		return 0
